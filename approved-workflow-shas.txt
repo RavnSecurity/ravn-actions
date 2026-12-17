@@ -19,3 +19,5 @@ adac9b69a23a82f838f46622401ff2c6e8641aab
 356d5504acf8457af81964318a1a289b1288d8f3
 # 10e4204458615e878d4b3beb27d9b1328792582c 2026-12-17 repo listing: a failed listing is never signed as zero repos; public repos via /users/{login}/repos (#32); also ships #27, #29, #31
 10e4204458615e878d4b3beb27d9b1328792582c
+# 48ae1276828e33451fd8f76b2a9b2d456e9784b4 2026-12-17 language facts carry scope: "public" so a shared private count no longer hides them (#35, ravn-platform#1033)
+48ae1276828e33451fd8f76b2a9b2d456e9784b4
