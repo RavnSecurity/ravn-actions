@@ -17,3 +17,5 @@ bedc53a8ab8d86222a74b1716817ad020336cd2e
 adac9b69a23a82f838f46622401ff2c6e8641aab
 # 356d5504acf8457af81964318a1a289b1288d8f3 2026-08-25 HackerOne collector: a second source in the same signed run (#14, ravn-platform#264)
 356d5504acf8457af81964318a1a289b1288d8f3
+# 10e4204458615e878d4b3beb27d9b1328792582c 2026-12-17 repo listing: a failed listing is never signed as zero repos; public repos via /users/{login}/repos (#32); also ships #27, #29, #31
+10e4204458615e878d4b3beb27d9b1328792582c
