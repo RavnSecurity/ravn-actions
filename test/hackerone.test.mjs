@@ -413,3 +413,18 @@ test("an absent fragment is normal, and a corrupt one is said out loud", async (
     `expected a warning about the unreadable fragment, got ${JSON.stringify(digest.warnings)}`,
   );
 });
+
+test("a missing secret gives the SAME username guidance as a 401", async () => {
+  /*
+   * ❗This message said the identifier was the token's NAME for months after the
+   * 401 message was corrected (#26): two messages for one secret, one of them
+   * wrong. Both now carry the wording ravn-collector's README uses.
+   */
+  const { code, stderr } = await collect({ env: { H1_API_IDENTIFIER: "" } });
+  assert.notEqual(code, 0);
+  assert.match(stderr, /must both be set/);
+  assert.match(stderr, /HackerOne username — the handle\s+you log in with/);
+  assert.match(stderr, /not the name you gave the token/);
+  assert.doesNotMatch(stderr, /token's NAME/i);
+  assert.doesNotMatch(stderr, /not your HackerOne handle/i);
+});

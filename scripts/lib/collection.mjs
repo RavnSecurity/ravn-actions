@@ -34,9 +34,10 @@ export const COLLECTION_CONFIG_VERSION = 1;
 export const IMPLEMENTED_PROVIDERS = {
   github: { secrets: ["RAVN_READONLY_TOKEN"] },
   /**
-   * ❗TWO secrets, not one. HackerOne's API is HTTP Basic over
-   * `identifier:token`, so a token on its own cannot authenticate — and the
-   * identifier is the API token's NAME, not the reporter's HackerOne handle.
+   * ❗TWO secrets, not one. HackerOne's hacker API is HTTP Basic over
+   * `username:token`, so a token on its own cannot authenticate — and
+   * `H1_API_IDENTIFIER` is the reporter's HackerOne username — the handle they
+   * log in with — not the name they gave the token.
    * Naming only the token here would pass preflight and then 401 in the middle
    * of the run, which is the precise failure this registry exists to prevent.
    */
