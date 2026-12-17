@@ -173,6 +173,9 @@ async function main() {
     // v0's shape, still emitted so anything reading the old format keeps working.
     signals: {},
     warnings,
+    // Observations this run tried to make and could not, with the reason. An
+    // absent fact is otherwise indistinguishable from one switched off.
+    unavailable: [],
   };
 
   const observe = (type, subject, payload) =>
@@ -278,42 +281,78 @@ async function main() {
   }
 
   // ── repos, languages, orgs, security signal (v0 parity, now also observed)
-  const repos = await allRepos();
-  const pub = repos.filter((r) => !r.private);
-  const priv = repos.filter((r) => r.private);
-
-  const repoStats = {
-    public_count: pub.length,
-    ...(cfg.share_private_repo_count ? { private_count: priv.length } : {}),
-    public_original_count: pub.filter((r) => !r.fork).length,
-  };
-  digest.signals.repos = repoStats;
-  observe("github.repos", "", repoStats);
-
-  if (cfg.share_public_repo_names) {
-    const top = pub
-      .filter((r) => !r.fork)
-      .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at))
-      .slice(0, 10)
-      .map((r) => ({ name: r.full_name, stars: r.stargazers_count, language: r.language }));
-    digest.signals.repos.top_public = top;
-    for (const r of top) observe("github.own_repo", r.name, r);
+  //
+  // ❗A listing that FAILED is not a listing that came back EMPTY (#32). Both
+  //   used to be `[]`, so a 403 from `/user/repos` signed "0 public repos, no
+  //   languages" into a digest as fact. Now a failed public listing records
+  //   nothing about repos at all — the facts are absent, the status code is in
+  //   the run log and in `warnings` — and a failed private count is `null`.
+  let pub = null;
+  try {
+    pub = await publicRepos(login);
+  } catch (err) {
+    const msg = `public repo listing failed (${err.message}); repos, languages and security signal not recorded`;
+    console.log(`::warning::${msg}`);
+    warnings.push(msg);
+    digest.unavailable.push({ observations: REPO_FACTS, reason: err.message });
   }
 
-  if (cfg.share_language_breakdown) {
-    const langTotals = {};
-    const visible = cfg.share_private_repo_count ? repos : pub;
-    for (const r of visible) {
-      if (r.language) langTotals[r.language] = (langTotals[r.language] || 0) + 1;
+  if (pub) {
+    const repoStats = {
+      public_count: pub.length,
+      public_original_count: pub.filter((r) => !r.fork).length,
+    };
+    if (cfg.share_private_repo_count) {
+      try {
+        repoStats.private_count = await privateRepoCount();
+      } catch (err) {
+        // Unknown, said as unknown: never a 0 the token simply could not see.
+        const msg = `private repo count unavailable (${err.message})`;
+        console.log(`::warning::${msg}`);
+        warnings.push(msg);
+        repoStats.private_count = null;
+      }
     }
-    const sorted = Object.fromEntries(
-      Object.entries(langTotals)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8),
-    );
-    digest.signals.languages = sorted;
-    for (const [lang, count] of Object.entries(sorted)) {
-      observe("github.language", lang, { repos: count });
+    digest.signals.repos = repoStats;
+    observe("github.repos", "", repoStats);
+
+    if (cfg.share_public_repo_names) {
+      const top = pub
+        .filter((r) => !r.fork)
+        .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at))
+        .slice(0, 10)
+        .map((r) => ({ name: r.full_name, stars: r.stargazers_count, language: r.language }));
+      digest.signals.repos.top_public = top;
+      for (const r of top) observe("github.own_repo", r.name, r);
+    }
+
+    // ❗Public repositories only, whatever the private-count preference says:
+    //   a language fact is one anybody can re-check against the public repos.
+    if (cfg.share_language_breakdown) {
+      const langTotals = {};
+      for (const r of pub) {
+        if (r.language) langTotals[r.language] = (langTotals[r.language] || 0) + 1;
+      }
+      const sorted = Object.fromEntries(
+        Object.entries(langTotals)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 8),
+      );
+      digest.signals.languages = sorted;
+      for (const [lang, count] of Object.entries(sorted)) {
+        observe("github.language", lang, { repos: count });
+      }
+    }
+
+    // Cheap "security-adjacent" heuristic over PUBLIC repos only: topic/name
+    // match. A triager reads this as a hint, not a verdict.
+    if (cfg.share_security_signal) {
+      const KEYWORDS = /secur|vuln|cve|exploit|fuzz|sbom|vex|psirt|advisor/i;
+      const count = pub.filter(
+        (r) => KEYWORDS.test(r.name) || (r.topics || []).some((t) => KEYWORDS.test(t)),
+      ).length;
+      digest.signals.security_adjacent_public_repos = count;
+      observe("github.security_signal", "", { count });
     }
   }
 
@@ -322,17 +361,6 @@ async function main() {
     const logins = orgs.map((o) => o.login);
     digest.signals.public_orgs = logins;
     for (const l of logins) observe("github.org", l, { login: l });
-  }
-
-  // Cheap "security-adjacent" heuristic over PUBLIC repos only: topic/name
-  // match. A triager reads this as a hint, not a verdict.
-  if (cfg.share_security_signal) {
-    const KEYWORDS = /secur|vuln|cve|exploit|fuzz|sbom|vex|psirt|advisor/i;
-    const count = pub.filter(
-      (r) => KEYWORDS.test(r.name) || (r.topics || []).some((t) => KEYWORDS.test(t)),
-    ).length;
-    digest.signals.security_adjacent_public_repos = count;
-    observe("github.security_signal", "", { count });
   }
 
   // ── ❗the reporter's own pointers. They ride inside the signed digest, which
@@ -472,16 +500,40 @@ async function mergedPrCount(nameWithOwner, login) {
   return data?.search?.issueCount ?? 0;
 }
 
-async function allRepos() {
+/** Observation types that come from the public repo listing. */
+const REPO_FACTS = ["github.repos", "github.own_repo", "github.language", "github.security_signal"];
+const MAX_PAGES = 50;
+
+/**
+ * Every page of a listing, or a throw. ❗No `.catch(() => [])` here: an error
+ * that becomes an empty page becomes "0 repos" in a signed digest (#32).
+ */
+async function listAll(path, what) {
   const out = [];
-  for (let page = 1; page <= 10; page++) {
-    const batch = await rest(
-      `/user/repos?per_page=100&page=${page}&affiliation=owner,collaborator,organization_member`,
-    ).catch(() => []);
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch = await rest(`${path}&per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error(`GET ${path} -> not a list`);
     out.push(...batch);
-    if (batch.length < 100) break;
+    if (batch.length < 100) return out;
   }
-  return out;
+  throw new Error(`${what}: more than ${MAX_PAGES * 100} repositories, count would be a floor`);
+}
+
+/**
+ * The account's own PUBLIC repositories. `/users/{login}/repos` needs no token
+ * scope at all, so neither a fine-grained token without Metadata nor a classic
+ * one without `repo` can make it come back short.
+ */
+const publicRepos = (login) =>
+  listAll(`/users/${encodeURIComponent(login)}/repos?type=owner`, "public repo listing");
+
+/** Private repositories the token can see: a count, never names. Throws if it cannot look. */
+async function privateRepoCount() {
+  const repos = await listAll(
+    "/user/repos?visibility=private&affiliation=owner,collaborator,organization_member",
+    "private repo listing",
+  );
+  return repos.filter((r) => r.private).length;
 }
 
 function summarize(d) {
@@ -525,7 +577,7 @@ function summarize(d) {
   if (s.repos) {
     lines.push(
       `- Public repos: ${s.repos.public_count} (${s.repos.public_original_count} original)` +
-        (s.repos.private_count != null ? `, private: ${s.repos.private_count}` : ""),
+        ("private_count" in s.repos ? `, private: ${s.repos.private_count ?? "unknown"}` : ""),
     );
   }
   if (s.contributions_by_year) {

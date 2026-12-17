@@ -157,6 +157,16 @@ repositories you own or are a member of; the strongest available signal was miss
 weak. v1 uses `contributionsCollection`, which is the API that makes contributions to other
 people's projects visible.
 
+**A failed listing is never an empty one** ([#32](https://github.com/RavnSecurity/ravn-actions/issues/32)).
+`github.repos`, `github.language`, `github.own_repo` and `github.security_signal` come from the
+account's own public repos, listed through `/users/{login}/repos` — which needs no token scope,
+so a fine-grained token without Metadata cannot make it come back short. The language breakdown
+counts those public repos only. `/user/repos` is called only for `private_count`, and only when
+the reporter shares it; if it fails, `private_count` is `null` (unknown), never `0`. If the
+public listing itself fails, none of those observations is recorded: the reason, with its HTTP
+status, goes to the run log, to `warnings`, and to a top-level `unavailable` list. Before this,
+any error from `/user/repos` was signed as "0 public repos, no languages".
+
 ### HackerOne: what you have FOUND
 
 The GitHub collector answers "what has this person built". The HackerOne collector answers
