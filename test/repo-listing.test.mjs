@@ -94,4 +94,9 @@ test("the private count, when the token can see it, counts private repos only", 
   assert.equal(digest.unavailable.length, 0);
   // The private repo's language never reaches the breakdown.
   assert.equal(digest.signals.languages.TypeScript, undefined);
+  // ravn-platform#1033: every language fact says it is public-only, so a
+  // reader can show it beside a shared private count.
+  const langs = of("github.language");
+  assert.ok(langs.length > 0);
+  for (const l of langs) assert.equal(l.payload.scope, "public", JSON.stringify(l));
 });

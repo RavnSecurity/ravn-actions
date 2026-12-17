@@ -161,7 +161,8 @@ people's projects visible.
 `github.repos`, `github.language`, `github.own_repo` and `github.security_signal` come from the
 account's own public repos, listed through `/users/{login}/repos` — which needs no token scope,
 so a fine-grained token without Metadata cannot make it come back short. The language breakdown
-counts those public repos only. `/user/repos` is called only for `private_count`, and only when
+counts those public repos only, and each `github.language` observation says so with
+`scope: "public"` ([ravn-platform#1033](https://github.com/RavnSecurity/ravn-platform/issues/1033)). `/user/repos` is called only for `private_count`, and only when
 the reporter shares it; if it fails, `private_count` is `null` (unknown), never `0`. If the
 public listing itself fails, none of those observations is recorded: the reason, with its HTTP
 status, goes to the run log, to `warnings`, and to a top-level `unavailable` list. Before this,
