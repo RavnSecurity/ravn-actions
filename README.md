@@ -72,6 +72,13 @@ collector now asks Ravn for its config at the start of every run:
    `event-not-dispatch`, `invalid-token`, `missing-token`). **A refusal stops the run
    before anything is collected**, printing the code and the page that fixes it.
 
+   `attestation_paused` (off for everyone) and `attestation_blocked` (off for this person)
+   are Ravn's attestation switches, not a fault in the reporter's repo, and their copy says
+   so: neither ever reads as *not approved*. Blocked has no page that fixes it, so it prints
+   the support address Ravn sends (`support`, or a `mailto:` link) and the code to quote.
+   ❗The address is Ravn's setting and is never written in here: changing it must not cost a
+   collector release.
+
    ❗The deeplink field is **`help`** — that is what svc-reputation sends, and it is now
    the name to write down. ADR security-005 §4 requires a deeplink but never named the
    field, so the two halves picked different ones and every refusal in prod dropped its

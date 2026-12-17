@@ -67,10 +67,43 @@ export const REFUSALS = {
   "job-locked":
     "You accepted the result of this job, so it is frozen. Draft a new config from it in the portal and re-run.",
   "job-expired": "This job is past its expiry. Create a new one in the portal and re-run.",
+  /**
+   * ❗The two attestation switches (open-reporters spec, Step 2). Neither may
+   * read like `collector-not-approved`: that tells a reporter their workflow is
+   * wrong, and they will go and "fix" a repo that is fine. These are the spec's
+   * words, not a paraphrase — the portal shows the same ones.
+   */
+  attestation_paused:
+    "Attestation is paused for everyone right now. Nothing you've already attested is affected. Try again later.",
+  attestation_blocked:
+    "Attestation is turned off for your account. Your profile and everything you've attested are kept. Contact support:",
 };
 
+/**
+ * Codes whose way forward is a person at Ravn, not a page. The run log cannot
+ * open mail, so it prints the support address and the code to quote instead.
+ */
+const SUPPORT_CODES = new Set(["attestation_blocked"]);
+
+/**
+ * The support address Ravn sent with a refusal, or null.
+ *
+ * ❗Never hard-coded. The address is system config on Ravn's side
+ * (`support.contact`), so changing it is a setting, not a collector release —
+ * and a collector release is a re-approval plus a pin bump in every caller.
+ * `support` wins; a `mailto:` deeplink is read as the address it opens.
+ */
+export function supportAddress({ support, link }) {
+  if (typeof support === "string" && support.trim()) return support.trim();
+  if (typeof link === "string" && /^mailto:/i.test(link)) {
+    const addr = decodeURIComponent(link.slice("mailto:".length).split("?")[0]).trim();
+    if (addr) return addr;
+  }
+  return null;
+}
+
 /** Format a refusal for the run log: what happened, and where to go about it. */
-export function describeRefusal({ status, code, message, link }) {
+export function describeRefusal({ status, code, message, link, support }) {
   const known = code && Object.hasOwn(REFUSALS, code);
   const lines = [
     `Ravn refused the config request: ${code ?? "unknown"}${status ? ` (HTTP ${status})` : ""}`,
@@ -78,6 +111,13 @@ export function describeRefusal({ status, code, message, link }) {
   if (message) lines.push(`  ${message}`);
   if (known) lines.push(`  ${REFUSALS[code]}`);
   else if (!message) lines.push("  Ravn returned no code this collector version recognises.");
+  if (known && SUPPORT_CODES.has(code)) {
+    // ❗Address and code, nothing else: support finds the event by the code, and
+    // the reason stays on Ravn's side (integrations rule 8a).
+    const addr = supportAddress({ support, link }) ?? (link || null);
+    lines.push(`  ${addr ?? "(Ravn sent no support address with this refusal)"}  — quote the code ${code}`);
+    return lines.join("\n");
+  }
   lines.push(`  ${link ? link : `${PORTAL_URL}  (Ravn sent no deeplink with this refusal)`}`);
   return lines.join("\n");
 }
