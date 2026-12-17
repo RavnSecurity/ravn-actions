@@ -151,14 +151,22 @@ test("a refusal with no deeplink still lands the reporter somewhere real", async
 // who sees *not approved* goes and edits a repo that is fine (open-reporters, Step 2).
 const NOT_APPROVED = /not[- ]approved|isn't approved|is not approved/i;
 
-test("attestation_paused says paused for everyone, and never not-approved", async () => {
-  const help = "https://apps.ravnsecurity.io/app/profile/help/attestation_paused";
-  const ravn = await startRavn({
-    respond: () => ({ status: 403, body: { code: "attestation_paused", help } }),
-  });
+const SUPPORT = "help-desk-7f3a@ravn.test"; // a value no code path could have hard-coded
+const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Staff's reason for flipping a switch. It must never reach the run log.
+const REASON = "SECRET-STAFF-REASON: suspected token farming, ticket OPS-4411";
+
+const refuse = async (body, status = 403) => {
+  const ravn = await startRavn({ respond: () => ({ status, body }) });
   const cwd = scratch();
   const r = await run("fetch-config.mjs", { cwd, env: envFor(ravn) });
   await ravn.close();
+  return { r, cwd };
+};
+
+test("attestation_paused says paused for everyone, offers Contact support, and never not-approved", async () => {
+  const help = "https://apps.ravnsecurity.io/app/profile/help/attestation_paused";
+  const { r, cwd } = await refuse({ code: "attestation_paused", help, support: SUPPORT });
 
   assert.equal(r.code, 1);
   assert.match(r.stderr, /Ravn refused the config request: attestation_paused \(HTTP 403\)/);
@@ -166,6 +174,8 @@ test("attestation_paused says paused for everyone, and never not-approved", asyn
     r.stderr,
     /Attestation is paused for everyone right now\. Nothing you've already attested is affected\. Try again later\./,
   );
+  assert.match(r.stderr, new RegExp(`Contact support: ${esc(SUPPORT)} +— quote the code attestation_paused`));
+  assert.match(r.stderr, /Subject: \[Ravn\] Attestation — attestation_paused/);
   assert.ok(r.stderr.includes(help));
   assert.doesNotMatch(r.stderr, NOT_APPROVED);
   assert.doesNotMatch(r.stderr, /recognises/);
@@ -173,30 +183,23 @@ test("attestation_paused says paused for everyone, and never not-approved", asyn
   assert.throws(() => readFileSync(join(cwd, "ravn-collection-config.json")));
 });
 
-test("attestation_blocked prints the support address Ravn sent, and the code", async () => {
-  // The address is Ravn's setting; a value no code path could have hard-coded
-  // proves it came from the response.
-  const support = "help-desk-7f3a@ravn.test";
+test("attestation_blocked prints the support address Ravn sent, the code, and the subject", async () => {
   const cases = [
-    ["support field", { support, help: "https://apps.ravnsecurity.io/app/profile" }],
-    ["mailto link", { link: `mailto:${support}?subject=%5BRavn%5D%20Attestation` }],
+    ["support field", { support: SUPPORT, help: "https://apps.ravnsecurity.io/app/profile" }],
+    ["mailto link", { link: `mailto:${SUPPORT}?subject=%5BRavn%5D%20Attestation` }],
   ];
   for (const [name, extra] of cases) {
-    const ravn = await startRavn({
-      respond: () => ({ status: 403, body: { code: "attestation_blocked", ...extra } }),
-    });
-    const cwd = scratch();
-    const r = await run("fetch-config.mjs", { cwd, env: envFor(ravn) });
-    await ravn.close();
+    const { r, cwd } = await refuse({ code: "attestation_blocked", ...extra });
 
     assert.equal(r.code, 1, name);
     assert.match(r.stderr, /Ravn refused the config request: attestation_blocked \(HTTP 403\)/, name);
     assert.match(
       r.stderr,
-      /Attestation is turned off for your account\. Your profile and everything you've attested are kept\. Contact support:/,
+      /Attestation is turned off for your account\. Your profile and everything you've attested are kept\./,
       name,
     );
-    assert.match(r.stderr, new RegExp(`${support.replace(/\./g, "\\.")} +— quote the code attestation_blocked`), name);
+    assert.match(r.stderr, new RegExp(`Contact support: ${esc(SUPPORT)} +— quote the code attestation_blocked`), name);
+    assert.match(r.stderr, /Subject: \[Ravn\] Attestation — attestation_blocked/, name);
     assert.doesNotMatch(r.stderr, /mailto:/, name);
     assert.doesNotMatch(r.stderr, NOT_APPROVED, name);
     assert.doesNotMatch(r.stderr, /Ravn sent no deeplink/, name);
@@ -204,15 +207,52 @@ test("attestation_blocked prints the support address Ravn sent, and the code", a
   }
 });
 
-test("attestation_blocked with no address says so, rather than inventing one", async () => {
-  const ravn = await startRavn({ respond: () => ({ status: 403, body: { code: "attestation_blocked" } }) });
-  const r = await run("fetch-config.mjs", { cwd: scratch(), env: envFor(ravn) });
-  await ravn.close();
+test("paused and blocked with no address say so, rather than inventing one", async () => {
+  for (const code of ["attestation_paused", "attestation_blocked"]) {
+    const { r } = await refuse({ code });
+    assert.equal(r.code, 1, code);
+    assert.match(
+      r.stderr,
+      new RegExp(`Contact support: \\(Ravn sent no support address with this refusal\\) +— quote the code ${code}`),
+      code,
+    );
+    assert.match(r.stderr, new RegExp(`Subject: \\[Ravn\\] Attestation — ${code}`), code);
+    assert.doesNotMatch(r.stderr, /@/, code);
+    assert.doesNotMatch(r.stderr, NOT_APPROVED, code);
+  }
+});
+
+test("attestation_unavailable says try again shortly, with no support detour and never not-approved", async () => {
+  const { r, cwd } = await refuse({ code: "attestation_unavailable", support: SUPPORT }, 503);
 
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /\(Ravn sent no support address with this refusal\) +— quote the code attestation_blocked/);
-  assert.doesNotMatch(r.stderr, /@/);
+  assert.match(r.stderr, /Ravn refused the config request: attestation_unavailable \(HTTP 503\)/);
+  assert.match(r.stderr, /Attestation is temporarily unavailable: Ravn couldn't check right now\. Try again in a minute\./);
+  // A transient gap is not something to email about.
+  assert.doesNotMatch(r.stderr, /Contact support|Subject:/);
   assert.doesNotMatch(r.stderr, NOT_APPROVED);
+  assert.doesNotMatch(r.stderr, /recognises/);
+  assert.match(r.stderr, /Nothing was collected\./);
+  assert.throws(() => readFileSync(join(cwd, "ravn-collection-config.json")));
+});
+
+test("no attestation refusal ever prints the reason Ravn sent", async () => {
+  for (const code of ["attestation_paused", "attestation_blocked", "attestation_unavailable"]) {
+    for (const body of [
+      { code, message: REASON, support: SUPPORT },
+      { error: { code, message: REASON, support: SUPPORT } },
+    ]) {
+      const { r } = await refuse(body);
+      assert.equal(r.code, 1, code);
+      assert.match(r.stderr, new RegExp(`refused the config request: ${code}`), code);
+      assert.ok(!r.out.includes("SECRET-STAFF-REASON"), `${code} leaked the reason:\n${r.out}`);
+    }
+  }
+});
+
+test("other refusals still print Ravn's message", async () => {
+  const { r } = await refuse({ code: "invalid-token", message: "audience mismatch" }, 401);
+  assert.match(r.stderr, /audience mismatch/);
 });
 
 test("a missing required secret fails in preflight, naming the secret", async () => {
