@@ -142,6 +142,9 @@ async function fetchConfig(token) {
         // all three; `test/fetch-config.test.mjs` gates this against captured
         // production bodies, not against a fixture we wrote to match ourselves.
         link: err?.help ?? err?.link ?? err?.url,
+        // The support address for `attestation_blocked` (open-reporters Step 2).
+        // Ravn's setting, carried in the response; never written in here.
+        support: err?.support,
       })}\n\nNothing was collected.`,
     );
   }
