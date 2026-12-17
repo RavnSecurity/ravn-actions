@@ -328,6 +328,10 @@ async function main() {
 
     // ❗Public repositories only, whatever the private-count preference says:
     //   a language fact is one anybody can re-check against the public repos.
+    //   `scope: "public"` says so ON the fact (ravn-platform#1033): before
+    //   10e4204 the breakdown could include private repos when the private
+    //   count was shared, and a reader of a stored fact cannot tell the
+    //   collector versions apart without it.
     if (cfg.share_language_breakdown) {
       const langTotals = {};
       for (const r of pub) {
@@ -340,7 +344,7 @@ async function main() {
       );
       digest.signals.languages = sorted;
       for (const [lang, count] of Object.entries(sorted)) {
-        observe("github.language", lang, { repos: count });
+        observe("github.language", lang, { repos: count, scope: "public" });
       }
     }
 
