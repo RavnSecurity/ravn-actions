@@ -100,10 +100,16 @@ anything is collected**, while the run can still be cancelled; and it is **embed
 
 ### Generating a profile
 
-**Start in the Ravn portal**, at [`/app/profile`](https://apps.ravnsecurity.io/app/profile).
-Connect a source, and it hands you a `curl … | bash` generated for that collection — one that
-creates the repository if you do not have one, sets the secrets it actually needs, commits this
-collector pinned at an approved SHA, and offers to start the run.
+**Start in the Ravn portal's *Sources* flow**, from your profile at
+[`/app/profile`](https://apps.ravnsecurity.io/app/profile). It forks
+[`ravn-collector`](https://github.com/RavnSecurity/ravn-collector) for you — the one repository
+reporters run, a single workflow that calls this collector pinned at an approved SHA — registers
+the collection, and tells you which secrets the sources you picked need. You can also fork
+`ravn-collector` by hand and follow its README; the config still comes from the portal.
+
+❗**`ravn-profile-template` is not the way in.** It documents the `ravn.config.yml` that
+security-005 §4 retires, and a run from it is refused. Point anyone who finds it at
+`ravn-collector`.
 
 ❗**`scripts/get-ravn-profile.sh` no longer collects anything.** It drove the
 `ravn-profile-template` + `ravn.config.yml` flow that security-005 §4 retires, and under the OIDC
@@ -173,24 +179,27 @@ guaranteed to 401 — in the same breath as the explanation of their 401.
 collector SHA and change the config schema and both provider registries, so the name stays and
 the prose carries the truth.
 
-❗**`collect-profile.yml`'s own `H1_API_IDENTIFIER` description still carries the old, wrong
-sentence, deliberately.** Editing it changes the workflow's SHA, which un-approves the collector
-until the new SHA is appended to `approved-workflow-shas.txt` and every caller pin is bumped —
-and until that happens the collector checks itself out at the OLD attested SHA, so the edit
-would not even take effect. All cost, no benefit. Fix it in the same commit as the next
-legitimate collector change, which goes through that dance anyway. Nothing a reporter reads
-comes from that string: the portal and the setup script are the surfaces they see, and both are
-corrected.
+❗**`collect-profile.yml`'s own `H1_API_IDENTIFIER` description, and the missing-secret message
+in `collect-hackerone.mjs`, carried the old sentence until [#26](https://github.com/RavnSecurity/ravn-actions/issues/26).** They were left alone on
+2026-09-01 because a collector change needs a new approved SHA; this change touches collector code
+anyway, so both were corrected there. Until a SHA from after it is approved and callers' pins
+are bumped, a run still prints the old wording from the SHA it is pinned to.
 
 | secret | what it is |
 | --- | --- |
-| `H1_API_IDENTIFIER` | your HackerOne **username** — the handle you log in with |
-| `H1_API_TOKEN` | the token value, from hackerone.com/settings/api_token/edit |
+| `H1_API_IDENTIFIER` | Your HackerOne **username** — the handle you log in with |
+| `H1_API_TOKEN` | The token's value. [Create one](https://hackerone.com/settings/api_token/edit) |
+
+❗`H1_API_IDENTIFIER` is your **username**, not the name you gave the token. That sentence, and
+the row above, are worded exactly as in
+[ravn-collector's README](https://github.com/RavnSecurity/ravn-collector#use-it), the workflow's
+input description and the collector's own error messages. This value has been documented wrong
+once already; one wording everywhere is what keeps a fix from being half-applied.
 
 Neither ever reaches Ravn. Both are read inside your own runner.
 
-**Identity comes from the API, never from the credential.** Because the identifier is an
-arbitrary label you chose, it cannot name anybody — so the collector reads the authenticated
+**Identity comes from the API, never from the credential.** Because the username is a value
+you typed, it proves nothing about who you are — so the collector reads the authenticated
 account from the `reporter` relationship on your own reports (there is no documented
 `/hackers/me` on the hacker API). A hacker with no reports cannot be identified this way, and
 the collector **refuses** rather than falling back to a handle you typed. Refusing is the

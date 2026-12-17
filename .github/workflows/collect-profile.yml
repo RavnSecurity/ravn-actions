@@ -39,13 +39,13 @@ on:
         required: false
       H1_API_IDENTIFIER:
         description: >
-          The IDENTIFIER of your HackerOne API token — the name shown beside it
-          in your HackerOne settings.
+          Your HackerOne username — the handle you log in with.
 
-          ❗Not your HackerOne handle. HackerOne's API is HTTP Basic over
-          `identifier:token`, and entering the handle here is the obvious thing
-          to do and fails with a 401 that explains nothing. Both this and the
-          token are required; a token alone cannot authenticate.
+          ❗Not the name you gave the token, whatever this variable is called.
+          The hacker API this collector calls is HTTP Basic over
+          `username:token`; it is HackerOne's customer/program API that wants a
+          token name. Both this and the token are required; a token alone cannot
+          authenticate.
         required: false
       H1_API_TOKEN:
         description: >

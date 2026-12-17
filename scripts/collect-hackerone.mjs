@@ -19,10 +19,11 @@
  * ── The credential ─────────────────────────────────────────────────────────
  *
  * `H1_API_IDENTIFIER` and `H1_API_TOKEN`, both repository secrets, neither ever
- * seen by Ravn. The identifier is the API token's NAME, not the HackerOne handle
- * — see `lib/hackerone.mjs`. Both are required because HackerOne's API is HTTP
- * Basic over the pair; a token alone cannot authenticate, which is why the
- * provider registry names two secrets and not one.
+ * seen by Ravn. `H1_API_IDENTIFIER` is your HackerOne username — the handle you
+ * log in with — not the name you gave the token: the hacker API this collector
+ * calls is HTTP Basic over `username:token` (see `lib/hackerone.mjs`). Both are
+ * required because a token alone cannot authenticate, which is why the provider
+ * registry names two secrets and not one.
  *
  * ── Identity ───────────────────────────────────────────────────────────────
  *
@@ -64,8 +65,9 @@ function die(message, ...detail) {
 if (!IDENTIFIER || !TOKEN) {
   die(
     "H1_API_IDENTIFIER and H1_API_TOKEN must both be set.",
-    "Both are repository secrets. The identifier is the API token's NAME as shown in your",
-    "HackerOne settings — not your HackerOne handle. Ravn never sees either value.",
+    "Both are repository secrets. H1_API_IDENTIFIER is your HackerOne username — the handle",
+    "you log in with — not the name you gave the token. H1_API_TOKEN is the token's value,",
+    "from hackerone.com/settings/api_token/edit. Ravn never sees either value.",
   );
 }
 

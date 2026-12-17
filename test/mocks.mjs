@@ -163,9 +163,9 @@ export async function startGitHub({ login = "reporter", id = 4242 } = {}) {
  * HackerOne's hacker API, enough of it for a collection to complete.
  *
  * ❗The credential is CHECKED, not ignored. The one failure a reporter will
- * really hit is putting their HackerOne handle where the token identifier goes,
- * and a mock that accepts anything cannot prove the collector says something
- * useful when that happens. So: this mock 401s unless the Basic pair matches,
+ * really hit is a Basic pair HackerOne refuses — most often the token's name
+ * where their username goes — and a mock that accepts anything cannot prove the
+ * collector says something useful when that happens. So: this mock 401s unless the Basic pair matches,
  * exactly as HackerOne does.
  */
 export async function startHackerOne({
