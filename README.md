@@ -72,10 +72,14 @@ collector now asks Ravn for its config at the start of every run:
    `event-not-dispatch`, `invalid-token`, `missing-token`). **A refusal stops the run
    before anything is collected**, printing the code and the page that fixes it.
 
-   `attestation_paused` (off for everyone) and `attestation_blocked` (off for this person)
-   are Ravn's attestation switches, not a fault in the reporter's repo, and their copy says
-   so: neither ever reads as *not approved*. Blocked has no page that fixes it, so it prints
-   the support address Ravn sends (`support`, or a `mailto:` link) and the code to quote.
+   `attestation_paused` (off for everyone), `attestation_blocked` (off for this person) and
+   `attestation_unavailable` (Ravn couldn't check yet) are Ravn's attestation gate, not a
+   fault in the reporter's repo, and their copy says so: none ever reads as *not approved*.
+   Paused and blocked can't be fixed by the reporter, so they print **Contact support**:
+   the address Ravn sends (`support`, or a `mailto:` link), the code to quote, and the
+   subject the portal's template uses (`[Ravn] Attestation — <code>`). Unavailable says try
+   again in a minute. ❗None of the three prints Ravn's `message`: it may carry staff's
+   reason, and reasons stay internal.
    ❗The address is Ravn's setting and is never written in here: changing it must not cost a
    collector release.
 

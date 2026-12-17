@@ -69,22 +69,38 @@ export const REFUSALS = {
     "You accepted the result of this job, so it is frozen. Draft a new config from it in the portal and re-run.",
   "job-expired": "This job is past its expiry. Create a new one in the portal and re-run.",
   /**
-   * ❗The two attestation switches (open-reporters spec, Step 2). Neither may
-   * read like `collector-not-approved`: that tells a reporter their workflow is
+   * ❗The attestation gate (open-reporters spec, Step 2). None of these may read
+   * like `collector-not-approved`: that tells a reporter their workflow is
    * wrong, and they will go and "fix" a repo that is fine. These are the spec's
-   * words, not a paraphrase — the portal shows the same ones.
+   * words, not a paraphrase — the portal shows the same ones. (The portal's
+   * *We'll say here when it's back* is left off: "here" is a run log that ends.)
    */
   attestation_paused:
     "Attestation is paused for everyone right now. Nothing you've already attested is affected. Try again later.",
   attestation_blocked:
-    "Attestation is turned off for your account. Your profile and everything you've attested are kept. Contact support:",
+    "Attestation is turned off for your account. Your profile and everything you've attested are kept.",
+  /** Ravn could not tell whether attestation is on for this person, so it refused: nothing is inferred. */
+  attestation_unavailable:
+    "Attestation is temporarily unavailable: Ravn couldn't check right now. Try again in a minute.",
 };
 
 /**
- * Codes whose way forward is a person at Ravn, not a page. The run log cannot
- * open mail, so it prints the support address and the code to quote instead.
+ * Codes a reporter can't fix themselves, so the way forward is a person at
+ * Ravn, not a page. The run log cannot open mail, so it prints the support
+ * address, the code to quote, and the subject the portal's Contact support
+ * template would use. Value: the product's display name, for that subject.
  */
-const SUPPORT_CODES = new Set(["attestation_blocked"]);
+const SUPPORT_CODES = {
+  attestation_paused: "Attestation",
+  attestation_blocked: "Attestation",
+};
+
+/**
+ * Codes whose `message` is never printed. ❗A gate refusal may carry staff's
+ * reason for the switch; reasons stay internal (integrations rule 8a), and the
+ * reporter sees only the code and its copy.
+ */
+const REASONLESS_CODES = new Set(["attestation_paused", "attestation_blocked", "attestation_unavailable"]);
 
 /**
  * The support address Ravn sent with a refusal, or null.
@@ -109,14 +125,17 @@ export function describeRefusal({ status, code, message, link, support }) {
   const lines = [
     `Ravn refused the config request: ${code ?? "unknown"}${status ? ` (HTTP ${status})` : ""}`,
   ];
-  if (message) lines.push(`  ${message}`);
+  if (message && !(known && REASONLESS_CODES.has(code))) lines.push(`  ${message}`);
   if (known) lines.push(`  ${REFUSALS[code]}`);
   else if (!message) lines.push("  Ravn returned no code this collector version recognises.");
-  if (known && SUPPORT_CODES.has(code)) {
-    // ❗Address and code, nothing else: support finds the event by the code, and
-    // the reason stays on Ravn's side (integrations rule 8a).
-    const addr = supportAddress({ support, link }) ?? (link || null);
-    lines.push(`  ${addr ?? "(Ravn sent no support address with this refusal)"}  — quote the code ${code}`);
+  const isMailto = typeof link === "string" && /^mailto:/i.test(link);
+  if (known && Object.hasOwn(SUPPORT_CODES, code)) {
+    // ❗Address, code and subject, nothing else: support finds the event by the
+    // code, and the reason stays on Ravn's side (integrations rule 8a).
+    const addr = supportAddress({ support, link });
+    lines.push(`  Contact support: ${addr ?? "(Ravn sent no support address with this refusal)"}  — quote the code ${code}`);
+    lines.push(`  Subject: [Ravn] ${SUPPORT_CODES[code]} — ${code}`);
+    if (link && !isMailto) lines.push(`  ${link}`);
     return lines.join("\n");
   }
   lines.push(`  ${link ? link : `${PORTAL_URL}  (Ravn sent no deeplink with this refusal)`}`);
