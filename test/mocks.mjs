@@ -79,7 +79,15 @@ export async function startRavn({ respond, oidcToken = "header.payload.signature
  * run: an account, a repo list, contribution totals, per-repository
  * contributions, and the merged-PR search.
  */
-export async function startGitHub({ login = "reporter", id = 4242 } = {}) {
+export async function startGitHub({
+  login = "reporter",
+  id = 4242,
+  // Status codes to answer the two repo listings with instead of a list, so a
+  // test can prove a failed listing is never recorded as an empty one (#32).
+  userReposStatus = 200,
+  publicReposStatus = 200,
+  publicRepoCount = null,
+} = {}) {
   const calls = [];
 
   const user = {
@@ -96,6 +104,21 @@ export async function startGitHub({ login = "reporter", id = 4242 } = {}) {
     { full_name: `${login}/private-notes`, name: "private-notes", private: true, fork: false, language: "TypeScript", stargazers_count: 0, pushed_at: "2026-07-01T00:00:00Z", topics: [] },
   ];
 
+  // Many public repos when asked for, so paging past the first 100 is exercised.
+  const publicRepos =
+    publicRepoCount == null
+      ? repos.filter((r) => !r.private)
+      : Array.from({ length: publicRepoCount }, (_, i) => ({
+          full_name: `${login}/repo-${i}`,
+          name: `repo-${i}`,
+          private: false,
+          fork: i % 5 === 0,
+          language: ["Go", "TypeScript", "Python"][i % 3],
+          stargazers_count: i,
+          pushed_at: "2026-01-01T00:00:00Z",
+          topics: [],
+        }));
+
   const mock = await listen(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     calls.push(`${req.method} ${url.pathname}`);
@@ -105,8 +128,21 @@ export async function startGitHub({ login = "reporter", id = 4242 } = {}) {
     };
 
     if (req.method === "GET" && url.pathname === "/user") return json(200, user);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    const perPage = Number(url.searchParams.get("per_page") ?? 30);
+    const paged = (list) => list.slice((page - 1) * perPage, page * perPage);
+
+    // The authenticated listing: what the token can see. Used only for the
+    // private count now, and the endpoint a scope-less token 403s on.
     if (req.method === "GET" && url.pathname === "/user/repos") {
-      return json(200, url.searchParams.get("page") === "1" ? repos : []);
+      if (userReposStatus !== 200) return json(userReposStatus, { message: "Resource not accessible by personal access token" });
+      const vis = url.searchParams.get("visibility");
+      return json(200, paged(repos.filter((r) => !vis || vis === "all" || (vis === "private") === r.private)));
+    }
+    // The public listing: needs no scope, owned repos only.
+    if (req.method === "GET" && url.pathname === `/users/${login}/repos`) {
+      if (publicReposStatus !== 200) return json(publicReposStatus, { message: "API rate limit exceeded" });
+      return json(200, paged(publicRepos));
     }
     if (req.method === "GET" && url.pathname === `/users/${login}/orgs`) {
       return json(200, [{ login: "openssf" }]);
