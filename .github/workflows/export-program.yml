@@ -1,7 +1,8 @@
 # Ravn-published reusable workflow: export one HackerOne program.
 #
 # Runs in the program owner's own repository. It reads who reported and how each
-# report was decided, writes that to one file, signs it, and leaves it on the run.
+# report was decided, writes that to one file and signs it. Then it does what the job
+# says: leaves the file on the run, or sends it to Ravn and leaves nothing.
 # The HackerOne token stays in that repository: Ravn never sees it.
 #
 # A sibling of collect-profile.yml, and a reusable workflow for the same reason: the
@@ -186,6 +187,7 @@ jobs:
       # Asks Ravn for the job, checks the secrets, then reads the program. Writes
       # program-export.json only if all of it worked.
       - name: Export the program
+        id: export
         env:
           RAVN_BASE_URL: ${{ inputs.ravn-base-url }}
           RAVN_JOB_ID: ${{ inputs.job-id }}
@@ -204,6 +206,7 @@ jobs:
       # Public for good: the repository, this workflow and the run, from the certificate,
       # and the file's hash. Nothing from inside the file.
       - name: Sign the file
+        id: sign
         shell: bash
         env:
           COSIGN_VERSION: v2.6.6
@@ -212,6 +215,8 @@ jobs:
         run: |
           # --- ravn:sign:begin ---
           set -euo pipefail
+          # What these tools say goes in the log, and in sign.log for the failure report.
+          exec > >(tee "${RUNNER_TEMP}/sign.log") 2>&1
           cosign="${RUNNER_TEMP}/cosign"
           curl -fsSL --retry 3 --max-time 300 -o "$cosign" \
             "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
@@ -245,11 +250,25 @@ jobs:
           # --- ravn:sign:end ---
 
       - name: Put the file and its signature together
+        id: bundle
         run: node .ravn-actions/scripts/bundle-program.mjs "$RUNNER_TEMP/signature.json"
+
+      # ❗Exactly one of the next two runs, and the job says which. DIRECT leaves no artifact
+      # whatever happens: a delivery that fails is a failed run, never a file to download.
+      - name: Send the file to Ravn
+        id: deliver
+        if: ${{ steps.export.outputs.delivery == 'DIRECT' }}
+        env:
+          RAVN_BASE_URL: ${{ inputs.ravn-base-url }}
+          RAVN_JOB_ID: ${{ inputs.job-id }}
+          RAVN_REPO_VISIBILITY: ${{ github.event.repository.visibility }}
+        run: node .ravn-actions/scripts/deliver-program.mjs
 
       # ravn-program-bundle.json is the one to give Ravn. program-export.json is the
       # same content on its own, to read first.
       - name: Leave the file on the run
+        id: upload
+        if: ${{ steps.export.outputs.delivery == 'LOOK_FIRST' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ravn-program-export
@@ -258,3 +277,19 @@ jobs:
             ravn-program-bundle.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Remove the file from the runner
+        if: ${{ always() && steps.export.outputs.delivery == 'DIRECT' }}
+        shell: bash
+        run: rm -f program-export.json ravn-program-bundle.json "${RUNNER_TEMP}/signature.json"
+
+      # For both deliveries: the import's page in Ravn is waiting for this run. It says what
+      # the log says. If it can't get through, that's a warning, and the run's own error stands.
+      - name: Tell Ravn why the run stopped
+        if: ${{ (failure() || cancelled()) && steps.export.outputs.fetched == 'true' }}
+        timeout-minutes: 4
+        env:
+          RAVN_BASE_URL: ${{ inputs.ravn-base-url }}
+          RAVN_JOB_ID: ${{ inputs.job-id }}
+          RAVN_STEPS: ${{ toJSON(steps) }}
+        run: node .ravn-actions/scripts/report-failure.mjs

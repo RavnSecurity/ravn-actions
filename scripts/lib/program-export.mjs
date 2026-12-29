@@ -31,6 +31,12 @@ export const EXPORT_REFUSALS = {
   "job-expired": "This job has expired. Start a new import in Ravn and run that.",
 };
 
+/** The ways a job can ask for its file, and what the log says about each. */
+export const DELIVERIES = {
+  LOOK_FIRST: "The signed file stays on this run for you to download.",
+  DIRECT: "The signed file is sent to Ravn, and none is left on this run.",
+};
+
 /** A job id is sent as a header, so it has to look like an id. */
 export const isJobId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v);
 
@@ -46,16 +52,10 @@ export function jobProblems(body, jobId) {
   if (!isObj(body) || !isObj(body.job)) return ["Ravn's answer has no job in it."];
   const { job, config } = body;
   if (job.recipe !== RECIPE) return [`The job is for ${quoted(job.recipe)}. This workflow only runs ${quoted(RECIPE)}.`];
-  if (job.delivery === "DIRECT") {
-    return [
-      "The job asks for the file to be sent straight to Ravn. This version of the workflow can't do that yet.",
-      "Start a new import in Ravn and choose to look at the file first.",
-    ];
-  }
 
   const problems = [];
   if (job.id !== jobId) problems.push("Ravn answered with a different job from the one asked for.");
-  if (job.delivery !== "LOOK_FIRST") problems.push(`The job's delivery is ${quoted(job.delivery)}, which this version doesn't know.`);
+  if (!Object.hasOwn(DELIVERIES, job.delivery)) problems.push(`The job's delivery is ${quoted(job.delivery)}, which this version doesn't know.`);
   if (job.program?.source !== "hackerone") problems.push(`The program's source is ${quoted(job.program?.source)}, not "hackerone".`);
   if (typeof job.program?.handle !== "string" || !job.program.handle.trim()) problems.push("The job names no program.");
   if (!isObj(config)) problems.push("The job has no config.");
@@ -92,6 +92,12 @@ export const isDecided = (r) =>
   (r.mainState ? r.mainState === "closed" : CLOSED_STATES.has(r.state));
 
 const decisionRow = (r) => (isDecided(r) ? { report_id: r.id, state: r.state, decided_at: r.closedAt } : null);
+
+/** Whether some text names a report, its title or a reporter that's in the file. An id or a handle counts as a whole word. */
+export function namesARow(text, { facts }) {
+  const words = new Set(text.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).flatMap((w) => [w, w.replace(/^[.-]+|[.-]+$/g, "")]));
+  return facts.report.some((r) => (r.title && text.includes(r.title)) || [r.id, r.reporter?.id, r.reporter?.handle].some((v) => v && words.has(v.toLowerCase())));
+}
 
 /** What one report adds to the file, at least. */
 export const rowBytes = (r, titles) =>

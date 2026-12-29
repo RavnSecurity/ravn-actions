@@ -121,7 +121,7 @@ export function supportAddress({ support, link }) {
 
 /**
  * Format a refusal for the run log: what happened, and where to go about it.
- * `guidance` and `portal` default to a reporter's.
+ * `guidance` and `portal` default to a reporter's. `what` is what was refused.
  */
 export function describeRefusal({
   status,
@@ -131,10 +131,11 @@ export function describeRefusal({
   support,
   guidance = REFUSALS,
   portal = PORTAL_URL,
+  what = "the config request",
 }) {
   const known = code && Object.hasOwn(guidance, code);
   const lines = [
-    `Ravn refused the config request: ${code ?? "unknown"}${status ? ` (HTTP ${status})` : ""}`,
+    `Ravn refused ${what}: ${code ?? "unknown"}${status ? ` (HTTP ${status})` : ""}`,
   ];
   if (message && !(known && REASONLESS_CODES.has(code))) lines.push(`  ${message}`);
   if (known) lines.push(`  ${guidance[code]}`);

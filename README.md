@@ -325,8 +325,13 @@ ingested.
 
 `.github/workflows/export-program.yml` is a second reusable workflow, for the owner of a
 HackerOne program. It runs in their repository, reads who reported and how each report was
-decided, and leaves one signed file on the run. It shares the script pin and the config fetch
-above, and nothing else.
+decided, and signs one file. It shares the script pin and the config fetch above, and nothing
+else. The job says where the file goes, and a run never changes that:
+
+| `job.delivery` | The file | If that fails |
+| --- | --- | --- |
+| `LOOK_FIRST` | Stays on the run for 30 days, for you to read and then give to Ravn | The run fails |
+| `DIRECT` | Is sent to Ravn, where it waits for review. The run keeps no artifact | The run fails, and still keeps no artifact |
 
 | In the file (`ravn.program-export/v1`) | Never in it |
 | --- | --- |
@@ -367,8 +372,15 @@ jobs:
 - **The signature is public Sigstore's**, made with a pinned `cosign`, so it works in a private
   repository on any plan. The repository's name, the run and the file's hash go in a permanent
   public log. Nothing from inside the file does.
-- **Anyone who can read the repository can download the file** for 30 days. In a public one,
-  that's anyone signed in to GitHub.
+- **With `LOOK_FIRST`, anyone who can read the repository can download the file** for 30 days. In
+  a public one, that's anyone signed in to GitHub.
+- **A delivery is sent again** on a 429, 500 or 503, or when the connection drops: six tries at
+  most, each with a new token, waiting as long as Ravn asks up to five minutes. Any other answer
+  is final, and the log shows Ravn's code, message and link.
+- **A run that stops tells Ravn why**, whichever the delivery: the step, the status and the reason,
+  so the import's page doesn't wait for it. It says what the log says, so HackerOne's own words are
+  in it only from a private repository, and a token never is. If it can't get through, that's a
+  warning, and the run's own error stands.
 - The limits are 6 MiB for the file and 8 MiB with its signature.
 
 ## Verifying a bundle

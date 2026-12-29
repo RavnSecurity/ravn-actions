@@ -12,6 +12,7 @@
  * observe what it actually writes to the log and to disk.
  */
 
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 const listen = (handler) =>
@@ -52,7 +53,20 @@ const answered = (res, answer) => {
  * `respond` receives the presented bearer token and returns `{status, body}`,
  * so a test drives a refusal without any special-casing in the collector.
  */
-export async function startRavn({ respond, oidcToken = "header.payload.signature" } = {}) {
+export async function startRavn({
+  respond,
+  oidcToken = "header.payload.signature",
+  // Answers first, one per call and then none, for the two endpoints of D17. "drop" cuts the
+  // connection before the body is kept, and "drop-after" once it has been.
+  deliver = [],
+  failure = [],
+} = {}) {
+  const held = new Map();
+  const deliveries = [];
+  const reports = [];
+  const used = new Set();
+  let minted = 0;
+  let newest = null;
   const seen = { audience: null, bearer: null, requestToken: null, method: null, bodyBytes: null, job: null };
 
   const mock = await listen(async (req, res) => {
@@ -62,12 +76,14 @@ export async function startRavn({ respond, oidcToken = "header.payload.signature
       seen.audience = url.searchParams.get("audience");
       seen.requestToken = req.headers.authorization;
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ value: oidcToken, count: 1 }));
+      newest = minted++ ? `${oidcToken}-${minted}` : oidcToken;
+      res.end(JSON.stringify({ value: newest, count: 1 }));
       return;
     }
 
     if (url.pathname === "/attestations/config") {
       seen.bearer = req.headers.authorization;
+      used.add(seen.bearer);
       seen.method = req.method;
       seen.job = req.headers["ravn-job"] ?? null;
       seen.bodyBytes = (await readBody(req)).length;
@@ -77,11 +93,45 @@ export async function startRavn({ respond, oidcToken = "header.payload.signature
       return;
     }
 
+    // ADR security-005 D17, as it's written there.
+    const sending = { "/attestations/deliver": [deliver, deliveries], "/attestations/failure": [failure, reports] }[url.pathname];
+    if (sending) {
+      const [answers, calls] = sending;
+      const text = await readBody(req);
+      const bearer = req.headers.authorization;
+      const fresh = bearer === `Bearer ${newest}` && !used.has(bearer);
+      used.add(bearer);
+      calls.push({ method: req.method, job: req.headers["ravn-job"] ?? null, bearer, fresh, text });
+      const next = answers.shift();
+      if (next === "drop") return req.socket.destroy();
+      if (next && next !== "drop-after") return answered(res, next);
+      const refuse = (status, code) => answered(res, { status, body: { ok: false, code, message: `Refused: ${code}`, help: `https://docs.example/${code}` } });
+      if (!fresh) return refuse(401, "invalid-token");
+      if (!req.headers["ravn-job"]) return refuse(404, "no-binding");
+      const body = JSON.parse(text);
+      if (calls === reports) {
+        if (typeof body.message !== "string" || !body.message || text.length > 16 * 1024) return refuse(400, "bad-report");
+        return answered(res, { body: { ok: true } });
+      }
+      if (body.schema !== "ravn.profile-bundle/v0" || typeof body.digest !== "string" || !body.attestation) return refuse(422, "not-a-bundle");
+      const sha256 = createHash("sha256").update(body.digest).digest("hex");
+      const receipt = held.get(sha256) ?? {
+        id: `receipt-${held.size + 1}`,
+        status: "HELD",
+        sha256,
+        receivedAt: "2026-12-29T10:00:00.000Z",
+        expiresAt: "2027-01-28T10:00:00.000Z",
+      };
+      held.set(sha256, receipt);
+      if (next === "drop-after") return req.socket.destroy();
+      return answered(res, { body: { ok: true, receipt } });
+    }
+
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ code: "not-found" }));
   });
 
-  return { ...mock, seen, oidcRequestUrl: `${mock.origin}/oidc?api-version=2.0` };
+  return { ...mock, seen, held, deliveries, reports, oidcRequestUrl: `${mock.origin}/oidc?api-version=2.0` };
 }
 
 /**

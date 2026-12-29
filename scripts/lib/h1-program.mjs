@@ -18,6 +18,7 @@
  */
 
 import { printable } from "./api-error.mjs";
+import { retryAfterMs } from "./retry-after.mjs";
 
 /**
  * Overridable so the tests can use a loopback mock. ❗The workflow never sets it,
@@ -32,12 +33,16 @@ const TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [1_000, 4_000, 15_000];
 const RETRY_AFTER_CAP_MS = 60_000;
 
-/** `summary` is one line. `lines` say what HackerOne said, how far it got, what to try. */
+/**
+ * `summary` is one line. `lines` say what HackerOne said, how far it got, what to try.
+ * `status` is HackerOne's HTTP status, when an answer was the problem.
+ */
 export class ProgramReadError extends Error {
-  constructor(summary, lines = []) {
+  constructor(summary, lines = [], status) {
     super(summary);
     this.name = "ProgramReadError";
     this.lines = lines.filter(Boolean);
+    this.status = status;
   }
 }
 
@@ -88,13 +93,6 @@ const WHAT = {
   404: "HackerOne found nothing",
   429: "HackerOne is rate-limiting this run",
 };
-
-/** `Retry-After` in ms, from seconds or a date, or null. */
-function retryAfterMs(header) {
-  if (!header) return null;
-  const ms = Number.isFinite(Number(header)) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
-  return Number.isNaN(ms) ? null : Math.min(Math.max(0, ms), RETRY_AFTER_CAP_MS);
-}
 
 const text = (v) => (typeof v === "string" && v !== "" ? v : null);
 const idOf = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
@@ -156,13 +154,13 @@ export function programReader({
 
   /** One GET, tried again on a 429, a server error or no answer. `at` says where we are. */
   async function get(url, at) {
-    const failed = (what, status, words, tries) =>
+    const failed = (what, status, words, tries, answered = status) =>
       new ProgramReadError(`${what} while ${at.step}, page ${at.page}.`, [
         words,
         tries > 1 && `Tried ${tries} times.`,
         at.soFar,
         advice(status),
-      ]);
+      ], answered);
 
     for (let tries = 1; ; tries++) {
       const wait = RETRY_DELAYS_MS[tries - 1];
@@ -191,11 +189,11 @@ export function programReader({
         try {
           return JSON.parse(body);
         } catch {
-          throw failed(`HackerOne answered ${res.status} with something that isn't JSON`, 500, null, tries);
+          throw failed(`HackerOne answered ${res.status} with something that isn't JSON`, 500, null, tries, res.status);
         }
       }
       if ((res.status === 429 || res.status >= 500) && wait !== undefined) {
-        await sleep(retryAfterMs(res.headers.get("retry-after")) ?? wait);
+        await sleep(Math.min(retryAfterMs(res.headers.get("retry-after")) ?? wait, RETRY_AFTER_CAP_MS));
         continue;
       }
       const what = WHAT[res.status] ?? (res.status >= 500 ? "HackerOne had a server error" : "HackerOne refused the request");

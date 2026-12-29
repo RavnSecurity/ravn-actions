@@ -465,7 +465,6 @@ test("a closed date on a report that's open again is no decision, and the log co
 
 test("a job this workflow can't run stops before HackerOne is asked anything", async () => {
   const cases = [
-    [{ job: { delivery: "DIRECT" } }, /sent straight to Ravn\. This version of the workflow can't do that yet/],
     [{ job: { delivery: "LATER" } }, /delivery is "LATER"/],
     [{ job: { recipe: "reporter-profile" } }, /The job is for "reporter-profile"/],
     [{ job: { id: "another" } }, /different job/],

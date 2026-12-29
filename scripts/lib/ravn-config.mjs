@@ -28,13 +28,15 @@ export const die = (msg) => {
  * ❗The default audience is NOT usable. GitHub's default is the repository
  * owner's URL, and every repo in every org already holds such a token — so it
  * is not a credential, and Ravn refuses it. The audience is always explicit.
+ *
+ * `fail` is told why there's no token, and must not return. It ends the run by default.
  */
-export async function mintOidcToken() {
+export async function mintOidcToken({ fail = die } = {}) {
   const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
 
   if (!url || !requestToken) {
-    die(
+    fail(
       [
         "No OIDC token endpoint available to this job.",
         "",
@@ -51,12 +53,12 @@ export async function mintOidcToken() {
 
   const res = await fetch(`${url}&audience=${encodeURIComponent(AUDIENCE)}`, {
     headers: { Authorization: `Bearer ${requestToken}`, Accept: "application/json" },
-  }).catch((e) => die(`Could not reach the Actions OIDC token endpoint: ${e.message}`));
+  }).catch((e) => fail(`Could not reach the Actions OIDC token endpoint: ${e.message}`));
 
-  if (!res.ok) die(`Actions refused to mint an OIDC token: HTTP ${res.status} ${res.statusText}`);
+  if (!res.ok) fail(`Actions refused to mint an OIDC token: HTTP ${res.status} ${res.statusText}`);
   const body = await res.json().catch(() => null);
   const token = body?.value;
-  if (!token) die("The Actions OIDC endpoint returned no token value.");
+  if (!token) fail("The Actions OIDC endpoint returned no token value.");
 
   // Belt and braces: never printed by this script, but a mask means an
   // accidental echo anywhere later in the job is redacted rather than logged.
