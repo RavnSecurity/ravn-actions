@@ -90,11 +90,17 @@ collector now asks Ravn for its config at the start of every run:
    and `url`, in that order of preference, because widening the reader is the change
    that does not need a re-approval. It is tolerance, not a second contract.
 3. Required secrets are checked in **preflight**, so a missing one fails naming itself rather
-   than turning up as a thin digest an hour later.
+   than turning up as a thin digest an hour later. `RAVN_READONLY_TOKEN` is always required.
+
+`ravn-base-url` must be one of the URLs in
+[`scripts/lib/base-url.mjs`](scripts/lib/base-url.mjs), which ships at the attested SHA. Any
+other value stops the run before a token is minted, and a redirect from the config endpoint is
+not followed.
 
 ❗**The token is a channel credential, not an identity.** It proves which repository, workflow
 and commit are executing. Who the reporter *is* still comes from the account behind
-`RAVN_READONLY_TOKEN` — the PAT they mint, that Ravn never holds.
+`RAVN_READONLY_TOKEN` — the PAT they mint, that Ravn never holds. GitHub's `/user` names that
+account, and if it doesn't answer, the run stops with no digest.
 
 ❗**You still see what you agreed to share, and so does a triager.** Server-delivered config
 would otherwise move "what you share" from the reporter to Ravn's server. Two things prevent
@@ -421,6 +427,23 @@ stand-in `aws`, so the tested text is the shipped text.
 does not. The tags are cut on `main` after merge. ❗Not `v1`: a bare major tag on this
 repository would read as a collector version, and the collector is pinned by SHA for a reason.
 
+## Running against a local Ravn
+
+Run the scripts directly, outside GitHub Actions, with `RAVN_DEV_BASE_URL` in place of
+`RAVN_BASE_URL`:
+
+```sh
+RAVN_DEV_BASE_URL=http://localhost:<port> \
+ACTIONS_ID_TOKEN_REQUEST_URL=<token endpoint, or a mock of one> \
+ACTIONS_ID_TOKEN_REQUEST_TOKEN=<its bearer> \
+RAVN_READONLY_TOKEN=<your PAT> \
+node scripts/fetch-config.mjs
+```
+
+It takes loopback addresses only and is refused when `GITHUB_ACTIONS=true`. The workflow has no
+input for it. `test/mocks.mjs` has a mock of both endpoints. To run the whole workflow against
+another Ravn, change the list in `scripts/lib/base-url.mjs` on a branch and call that commit.
+
 ## Tests
 
 ```sh
@@ -458,6 +481,7 @@ PRs: the merge commit on `main`). After a collector change lands:
 - `scripts/collect.mjs` — the collection script; config-driven redaction, aggregates only.
 - `scripts/lib/collection.mjs` — the runner's side of `ravn.collection-config/v1`: the provider
   registry, the refusal table, preflight.
+- `scripts/lib/base-url.mjs` — the Ravn API URLs this collector version talks to.
 - `scripts/lib/config.mjs` — sharing preferences and their conservative defaults. ❗Deliberately
   dependency-free, like everything else here: this runs in the reporter's environment against a
   token they mint, and they should be able to audit it in two minutes. `npm install` in the

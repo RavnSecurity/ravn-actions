@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { REPO, run, scratch } from "./helpers.mjs";
@@ -33,7 +33,6 @@ test("the resolved config and the job id are inside the hashed bytes", async () 
     cwd,
     env: {
       RAVN_TOKEN: "ghp_fake_readonly",
-      RAVN_ACTOR: "reporter",
       RAVN_GITHUB_API: gh.origin,
       RAVN_NOTABILITY_PATH: join(REPO, "notability/notable-projects.txt"),
     },
@@ -109,7 +108,7 @@ test("no delivered config means no run — there is no collect-with-defaults pat
   const gh = await startGitHub();
   const r = await run("collect.mjs", {
     cwd: scratch(),
-    env: { RAVN_TOKEN: "ghp_fake_readonly", RAVN_ACTOR: "reporter", RAVN_GITHUB_API: gh.origin },
+    env: { RAVN_TOKEN: "ghp_fake_readonly", RAVN_GITHUB_API: gh.origin },
   });
   await gh.close();
 
@@ -117,3 +116,36 @@ test("no delivered config means no run — there is no collect-with-defaults pat
   assert.match(r.stderr, /No collection config at ravn-collection-config\.json/);
   assert.match(r.stderr, /runs after scripts\/fetch-config\.mjs/);
 });
+
+/** Run the collector against a mock GitHub, with a valid delivered config. */
+async function collect({ env = {}, ...github } = {}) {
+  const cwd = scratch();
+  const config = { version: 1, type: "profile", collectors: [{ provider: "github", metadata: {} }] };
+  writeFileSync(join(cwd, "ravn-collection-config.json"), JSON.stringify({ job: JOB, config }));
+  const gh = await startGitHub(github);
+  const r = await run("collect.mjs", {
+    cwd,
+    env: { RAVN_TOKEN: "ghp_fake_readonly", RAVN_GITHUB_API: gh.origin, ...env },
+  });
+  await gh.close();
+  return { r, calls: gh.calls, digest: join(cwd, "profile-digest.json") };
+}
+
+test("no token stops the run and names the secret to add", async () => {
+  const { r, calls, digest } = await collect({ env: { RAVN_TOKEN: "" } });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /::error::RAVN_READONLY_TOKEN is not set\. Add it as a repository secret/);
+  assert.deepEqual(calls, []);
+  assert.ok(!existsSync(digest));
+});
+
+for (const status of [401, 403, 500]) {
+  test(`/user ${status} stops the run: no other account source is tried`, async () => {
+    // RAVN_ACTOR set on purpose: it names an account the mock would resolve.
+    const { r, calls, digest } = await collect({ userStatus: status, env: { RAVN_ACTOR: "someone-else" } });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.stderr, new RegExp(`which account RAVN_READONLY_TOKEN belongs to \\(GET /user -> ${status}\\)`));
+    assert.deepEqual(calls, ["GET /user"]);
+    assert.ok(!existsSync(digest), "a digest was written");
+  });
+}

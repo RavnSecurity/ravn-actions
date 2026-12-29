@@ -84,6 +84,8 @@ export async function startGitHub({
   id = 4242,
   // Status codes to answer the two repo listings with instead of a list, so a
   // test can prove a failed listing is never recorded as an empty one (#32).
+  // `GET /user`, the token's own account.
+  userStatus = 200,
   userReposStatus = 200,
   publicReposStatus = 200,
   publicRepoCount = null,
@@ -127,7 +129,12 @@ export async function startGitHub({
       res.end(JSON.stringify(body));
     };
 
-    if (req.method === "GET" && url.pathname === "/user") return json(200, user);
+    if (req.method === "GET" && url.pathname === "/user") {
+      return userStatus === 200 ? json(200, user) : json(userStatus, { message: "Bad credentials" });
+    }
+    // Any public profile resolves by name, as it does on GitHub.
+    const named = req.method === "GET" && url.pathname.match(/^\/users\/([^/]+)$/);
+    if (named) return json(200, { ...user, login: named[1] });
     const page = Number(url.searchParams.get("page") ?? 1);
     const perPage = Number(url.searchParams.get("per_page") ?? 30);
     const paged = (list) => list.slice((page - 1) * perPage, page * perPage);

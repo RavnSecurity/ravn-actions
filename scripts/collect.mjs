@@ -53,11 +53,13 @@ import { resolveConfig } from "./lib/config.mjs";
 import { isNotable, loadNotabilitySet } from "./lib/notability.mjs";
 
 const TOKEN = process.env.RAVN_TOKEN;
-const ACTOR = process.env.RAVN_ACTOR;
 const CONFIG_PATH = process.env.RAVN_COLLECTION_CONFIG || "ravn-collection-config.json";
 
 if (!TOKEN) {
-  console.error("No token available; aborting.");
+  console.error(
+    "::error::RAVN_READONLY_TOKEN is not set. Add it as a repository secret: a read-only personal " +
+      "access token for your own GitHub account, from https://github.com/settings/personal-access-tokens/new",
+  );
   process.exit(1);
 }
 
@@ -111,9 +113,38 @@ async function graphql(query, variables = {}) {
   return body.data;
 }
 
+/**
+ * The account RAVN_READONLY_TOKEN belongs to: the digest's subject.
+ *
+ * ❗`/user` is the only source, and there is no fallback. If GitHub does not say
+ * whose token this is, the run stops and writes no digest.
+ */
+async function tokenAccount() {
+  let user;
+  try {
+    user = await rest("/user");
+  } catch (err) {
+    console.error(
+      `::error::GitHub did not say which account RAVN_READONLY_TOKEN belongs to (${err.message}). ` +
+        "No digest was written.",
+    );
+    console.error(
+      "  Check that the RAVN_READONLY_TOKEN repository secret is a personal access token for your own\n" +
+        "  account and has not expired or been revoked, then re-run. Create a new one at\n" +
+        "  https://github.com/settings/personal-access-tokens/new",
+    );
+    process.exit(1);
+  }
+  if (!user?.login || !user?.id) {
+    console.error("::error::GitHub's /user response names no account. No digest was written.");
+    process.exit(1);
+  }
+  return user;
+}
+
 // ---------- collection ----------
 async function main() {
-  const user = await rest("/user").catch(() => rest(`/users/${ACTOR}`));
+  const user = await tokenAccount();
   const login = user.login;
   const notability = loadNotabilitySet();
   const warnings = [];

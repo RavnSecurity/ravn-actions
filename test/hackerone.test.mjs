@@ -340,7 +340,6 @@ test("❗HackerOne observations land INSIDE the bytes that get attested", async 
     cwd,
     env: {
       RAVN_TOKEN: "ghp_fake_readonly",
-      RAVN_ACTOR: "reporter",
       RAVN_GITHUB_API: gh.origin,
       RAVN_NOTABILITY_PATH: join(REPO, "notability/notable-projects.txt"),
     },
@@ -399,7 +398,6 @@ test("an absent fragment is normal, and a corrupt one is said out loud", async (
     cwd,
     env: {
       RAVN_TOKEN: "ghp_fake_readonly",
-      RAVN_ACTOR: "reporter",
       RAVN_GITHUB_API: gh.origin,
       RAVN_NOTABILITY_PATH: join(REPO, "notability/notable-projects.txt"),
     },
