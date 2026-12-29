@@ -53,7 +53,7 @@ const answered = (res, answer) => {
  * so a test drives a refusal without any special-casing in the collector.
  */
 export async function startRavn({ respond, oidcToken = "header.payload.signature" } = {}) {
-  const seen = { audience: null, bearer: null, requestToken: null, method: null, bodyBytes: null };
+  const seen = { audience: null, bearer: null, requestToken: null, method: null, bodyBytes: null, job: null };
 
   const mock = await listen(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -69,6 +69,7 @@ export async function startRavn({ respond, oidcToken = "header.payload.signature
     if (url.pathname === "/attestations/config") {
       seen.bearer = req.headers.authorization;
       seen.method = req.method;
+      seen.job = req.headers["ravn-job"] ?? null;
       seen.bodyBytes = (await readBody(req)).length;
       const { status, body } = respond ? respond(seen) : { status: 500, body: { code: "no-responder" } };
       res.writeHead(status, { "content-type": "application/json" });
@@ -315,4 +316,41 @@ export async function startHackerOne({
     calls,
     close: mock.close,
   };
+}
+
+/**
+ * HackerOne's program API: `/me/programs` and `/reports`, behind Basic auth.
+ *
+ * `pages` is the report listing, one array of rows per page, linked by whole URLs
+ * the way the real one is. `respond` answers first, as in `startGitHub`; its call is
+ * `{path, page, url, origin}`, and "drop" cuts the connection.
+ */
+export async function startH1Program({
+  pages = [[]],
+  programs = [{ id: "12345", type: "program", attributes: { handle: "kestrel" } }],
+  auth = `Basic ${Buffer.from("export-token:s3cr3t-program-token").toString("base64")}`,
+  respond = () => null,
+} = {}) {
+  const calls = [];
+  const mock = await listen((req, res) => {
+    const origin = `http://${req.headers.host}`;
+    const url = new URL(req.url, origin);
+    const call = { path: url.pathname, page: Number(url.searchParams.get("page[number]") ?? 1), url, origin };
+    calls.push(call);
+    const answer = respond(call);
+    if (answer === "drop") return req.socket.destroy();
+    if (answered(res, answer)) return;
+    if (req.headers.authorization !== auth) return answered(res, { status: 401, body: { errors: [{ status: 401 }] } });
+    if (call.path === "/v1/me/programs") return answered(res, { body: { data: programs, links: {} } });
+    if (call.path !== "/v1/reports") return answered(res, { status: 404, body: { errors: [{ status: 404 }] } });
+    if (!url.searchParams.get("filter[program][]")) {
+      return answered(res, { status: 400, body: { errors: [{ detail: "The parameter 'filter' is invalid." }] } });
+    }
+    const next = new URL(url);
+    next.searchParams.set("page[number]", String(call.page + 1));
+    answered(res, {
+      body: { data: pages[call.page - 1] ?? [], links: call.page < pages.length ? { self: url.href, next: next.href } : {} },
+    });
+  });
+  return { ...mock, api: `${mock.origin}/v1`, calls };
 }

@@ -321,6 +321,56 @@ The envelope is unchanged at v1 — a verifier hashes bytes and checks a signatu
 depends on what the digest says. Bundles produced by a v0 collector still verify and are still
 ingested.
 
+## Exporting a program
+
+`.github/workflows/export-program.yml` is a second reusable workflow, for the owner of a
+HackerOne program. It runs in their repository, reads who reported and how each report was
+decided, and leaves one signed file on the run. It shares the script pin and the config fetch
+above, and nothing else.
+
+| In the file (`ravn.program-export/v1`) | Never in it |
+| --- | --- |
+| The program's id and handle | Descriptions, comments and attachments |
+| Each report's id, and when it was filed | Bounties |
+| Its reporter's id and handle | The HackerOne token |
+| Its state, in HackerOne's word, and when it was closed | |
+| Its title, only if the job asks for titles | |
+
+```yaml
+name: Ravn export
+run-name: Ravn export ${{ inputs.job-id }}   # how the run is found again
+on:
+  workflow_dispatch:
+    inputs:
+      job-id: { required: true, type: string }
+jobs:
+  export:
+    permissions: { contents: read, id-token: write }
+    uses: RavnSecurity/ravn-actions/.github/workflows/export-program.yml@<approved sha>
+    with:
+      job-id: ${{ inputs.job-id }}
+    secrets:
+      H1_PROGRAM_API_NAME: ${{ secrets.H1_PROGRAM_API_NAME }}
+      H1_PROGRAM_API_TOKEN: ${{ secrets.H1_PROGRAM_API_TOKEN }}
+```
+
+- **`H1_PROGRAM_API_NAME` is the API token's name**, not a username. That's the opposite of
+  `H1_API_IDENTIFIER` above, because this is HackerOne's program API.
+- **All or nothing.** If HackerOne stops answering partway, there's no file. A rate limit, a
+  server error or a dropped connection is tried four times first. The list is read twice, and the
+  run stops if a report filed before it started appeared or went in between.
+- **A decision is a report that's closed now.** One that was reopened stays in the file with no
+  decision, and the log says how many there were.
+- **The log shows counts only**: no handle, report id or title. HackerOne's own error message, and
+  the name of a program the token can't read, are printed only in a private repository. A message
+  that holds the token is never printed.
+- **The signature is public Sigstore's**, made with a pinned `cosign`, so it works in a private
+  repository on any plan. The repository's name, the run and the file's hash go in a permanent
+  public log. Nothing from inside the file does.
+- **Anyone who can read the repository can download the file** for 30 days. In a public one,
+  that's anyone signed in to GitHub.
+- The limits are 6 MiB for the file and 8 MiB with its signature.
+
 ## Verifying a bundle
 
 ```sh
@@ -491,6 +541,10 @@ PRs: the merge commit on `main`). After a collector change lands:
 
 - `.github/workflows/collect-profile.yml` — the reusable collector workflow (the attested
   identity).
+- `.github/workflows/export-program.yml` — the reusable program export. `scripts/export-program.mjs`
+  reads and writes the file, `scripts/bundle-program.mjs` puts it with its signature,
+  `scripts/lib/h1-program.mjs` is HackerOne's program API and `scripts/lib/program-export.mjs` is
+  the file's format.
 - `.github/workflows/deploy.yml` — Ravn's reusable deploy workflow: build once, promote by
   merge, write the lane record (ADR ops-007). `deploy-selftest.yml` dry-runs it;
   `test/deploy.test.mjs` runs its decision blocks against scratch repos and a loopback API.
@@ -500,6 +554,7 @@ PRs: the merge commit on `main`). After a collector change lands:
 - `scripts/lib/collection.mjs` — the runner's side of `ravn.collection-config/v1`: the provider
   registry, the refusal table, preflight.
 - `scripts/lib/api-error.mjs` — a failed API call, and the check its message passes before printing.
+- `scripts/lib/ravn-config.mjs` — mints the OIDC token and asks Ravn for the job, for both workflows.
 - `scripts/lib/base-url.mjs` — the Ravn API URLs this collector version talks to.
 - `scripts/lib/config.mjs` — sharing preferences and their conservative defaults. ❗Deliberately
   dependency-free, like everything else here: this runs in the reporter's environment against a

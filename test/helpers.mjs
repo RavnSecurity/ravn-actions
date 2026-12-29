@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const scratch = () => mkdtempSync(join(tmpdir(), "ravn-collector-"));
 
-export function run(script, { cwd, env = {} }) {
+export function run(script, { cwd, env = {}, args = [] }) {
   return new Promise((resolvePromise) => {
-    const child = spawn(process.execPath, [join(REPO, "scripts", script)], {
+    const child = spawn(process.execPath, [join(REPO, "scripts", script), ...args], {
       cwd,
       // A clean environment: the point of the preflight tests is what happens
       // when a variable is ABSENT, and an inherited one would hide that.

@@ -1,0 +1,821 @@
+{
+ "_source": {
+  "what": "A real answer to GET /v1/reports?filter[program][]=<handle>&page[size]=100 from HackerOne's program API: one page, so also a last page.",
+  "changed": "Every id, handle, name, title, bio, location, asset, weakness and inbox name is a placeholder, and every date is shifted by the same amount. `vulnerability_information` is a placeholder too; it's here so a test can show it never gets out. Key paths, types and nulls are as they came. Relationships that name other people (such as assignees, comments and swag) are dropped.",
+  "rule": "Don't edit by hand to suit a test. Change a copy in the test."
+ },
+ "body": {
+  "data": [
+   {
+    "id": "2841190",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 1",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2026-02-06T00:44:55.052Z",
+     "submitted_at": "2026-02-06T00:44:55.292Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2026-02-06T00:46:15.018Z",
+     "first_program_activity_at": "2026-02-06T00:44:55.435Z",
+     "last_program_activity_at": "2026-02-06T00:46:15.018Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2026-02-06T00:46:15.018Z",
+     "last_activity_at": "2026-02-06T00:46:15.018Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 79,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 1"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100001",
+       "type": "user",
+       "attributes": {
+        "username": "marrow",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2025-11-07T11:18:56.963Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T13:09:52.257Z"
+       }
+      }
+     },
+     "structured_scope": {
+      "data": {
+       "id": "1",
+       "type": "structured-scope",
+       "attributes": {
+        "asset_type": "URL",
+        "asset_identifier": "asset.example",
+        "eligible_for_bounty": true,
+        "eligible_for_submission": true,
+        "instruction": null,
+        "max_severity": "critical",
+        "created_at": "2025-11-19T07:24:11.002Z",
+        "updated_at": "2025-11-19T07:24:11.002Z",
+        "reference": null,
+        "confidentiality_requirement": "none",
+        "integrity_requirement": "none",
+        "availability_requirement": "none"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841183",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 2",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2026-02-04T15:02:35.421Z",
+     "submitted_at": "2026-02-04T15:02:35.621Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2026-02-04T15:05:24.526Z",
+     "first_program_activity_at": "2026-02-04T15:02:35.741Z",
+     "last_program_activity_at": "2026-02-04T15:05:24.526Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2026-02-04T15:05:24.526Z",
+     "last_activity_at": "2026-02-04T15:05:24.526Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 64,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 2"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100002",
+       "type": "user",
+       "attributes": {
+        "username": "tern-hollow",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2025-11-19T07:09:00.536Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T12:54:49.839Z"
+       }
+      }
+     },
+     "structured_scope": {
+      "data": {
+       "id": "1",
+       "type": "structured-scope",
+       "attributes": {
+        "asset_type": "URL",
+        "asset_identifier": "asset.example",
+        "eligible_for_bounty": true,
+        "eligible_for_submission": true,
+        "instruction": null,
+        "max_severity": "critical",
+        "created_at": "2025-11-19T07:24:11.002Z",
+        "updated_at": "2025-11-19T07:24:11.002Z",
+        "reference": null,
+        "confidentiality_requirement": "none",
+        "integrity_requirement": "none",
+        "availability_requirement": "none"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841176",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 3",
+     "main_state": "closed",
+     "state": "resolved",
+     "created_at": "2025-11-19T07:51:43.674Z",
+     "submitted_at": "2025-11-19T07:51:44.296Z",
+     "triaged_at": null,
+     "closed_at": "2025-11-19T07:59:31.801Z",
+     "last_reporter_activity_at": "2025-11-19T07:59:31.801Z",
+     "first_program_activity_at": "2025-11-19T07:51:45.000Z",
+     "last_program_activity_at": "2025-11-19T07:59:31.801Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2025-11-19T07:59:31.801Z",
+     "last_activity_at": "2026-01-25T22:38:13.908Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 141,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 3"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100001",
+       "type": "user",
+       "attributes": {
+        "username": "marrow",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2025-11-07T11:18:56.963Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T12:50:34.341Z"
+       }
+      }
+     },
+     "structured_scope": {
+      "data": {
+       "id": "1",
+       "type": "structured-scope",
+       "attributes": {
+        "asset_type": "URL",
+        "asset_identifier": "asset.example",
+        "eligible_for_bounty": true,
+        "eligible_for_submission": true,
+        "instruction": null,
+        "max_severity": "critical",
+        "created_at": "2025-11-19T07:24:11.002Z",
+        "updated_at": "2025-11-19T07:24:11.002Z",
+        "reference": null,
+        "confidentiality_requirement": "none",
+        "integrity_requirement": "none",
+        "availability_requirement": "none"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841169",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 4",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2025-11-19T07:47:35.193Z",
+     "submitted_at": "2025-11-19T07:47:36.235Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2026-02-03T07:27:11.303Z",
+     "first_program_activity_at": "2025-11-19T07:47:36.868Z",
+     "last_program_activity_at": "2026-02-03T07:27:11.303Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2026-02-03T07:27:11.303Z",
+     "last_activity_at": "2026-02-03T07:27:12.177Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 7883,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 4"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100001",
+       "type": "user",
+       "attributes": {
+        "username": "marrow",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2025-11-07T11:18:56.963Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T12:50:34.341Z"
+       }
+      }
+     },
+     "structured_scope": {
+      "data": {
+       "id": "1",
+       "type": "structured-scope",
+       "attributes": {
+        "asset_type": "URL",
+        "asset_identifier": "asset.example",
+        "eligible_for_bounty": true,
+        "eligible_for_submission": true,
+        "instruction": null,
+        "max_severity": "critical",
+        "created_at": "2025-11-19T07:24:11.002Z",
+        "updated_at": "2025-11-19T07:24:11.002Z",
+        "reference": null,
+        "confidentiality_requirement": "none",
+        "integrity_requirement": "none",
+        "availability_requirement": "none"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841162",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 5",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2025-11-19T07:40:01.688Z",
+     "submitted_at": "2025-11-19T07:40:02.357Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2026-01-26T11:27:55.410Z",
+     "first_program_activity_at": "2025-11-19T07:40:03.042Z",
+     "last_program_activity_at": "2026-01-26T11:27:55.410Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2026-01-26T11:27:55.410Z",
+     "last_activity_at": "2026-01-26T11:27:56.525Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 4100529,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 5"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100001",
+       "type": "user",
+       "attributes": {
+        "username": "marrow",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2025-11-07T11:18:56.963Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T13:14:21.269Z"
+       }
+      }
+     },
+     "structured_scope": {
+      "data": {
+       "id": "1",
+       "type": "structured-scope",
+       "attributes": {
+        "asset_type": "URL",
+        "asset_identifier": "asset.example",
+        "eligible_for_bounty": true,
+        "eligible_for_submission": true,
+        "instruction": null,
+        "max_severity": "critical",
+        "created_at": "2025-11-19T07:24:11.002Z",
+        "updated_at": "2025-11-19T07:24:11.002Z",
+        "reference": null,
+        "confidentiality_requirement": "none",
+        "integrity_requirement": "none",
+        "availability_requirement": "none"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841155",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 6",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2025-11-19T06:19:12.979Z",
+     "submitted_at": "2025-11-19T06:19:13.234Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2025-11-22T06:19:21.513Z",
+     "first_program_activity_at": null,
+     "last_program_activity_at": null,
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2025-11-22T06:19:21.513Z",
+     "last_activity_at": "2025-11-22T06:19:21.513Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": null,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 6"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100003",
+       "type": "user",
+       "attributes": {
+        "reputation": 100,
+        "username": "quillback",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2013-08-26T14:57:25.383Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T12:50:34.341Z"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "2841148",
+    "type": "report",
+    "attributes": {
+     "title": "Placeholder title 7",
+     "main_state": "open",
+     "state": "new",
+     "created_at": "2025-11-19T06:18:56.752Z",
+     "submitted_at": "2025-11-19T06:18:56.884Z",
+     "triaged_at": null,
+     "closed_at": null,
+     "last_reporter_activity_at": "2025-11-22T06:19:21.496Z",
+     "first_program_activity_at": "2025-11-19T07:05:39.743Z",
+     "last_program_activity_at": "2026-01-16T08:58:56.235Z",
+     "bounty_awarded_at": null,
+     "swag_awarded_at": null,
+     "disclosed_at": null,
+     "reporter_agreed_on_going_public_at": null,
+     "last_public_activity_at": "2026-01-16T08:58:56.235Z",
+     "last_activity_at": "2026-01-16T08:59:10.969Z",
+     "cve_ids": [],
+     "source": null,
+     "timer_bounty_awarded_elapsed_time": null,
+     "timer_bounty_awarded_miss_at": null,
+     "timer_first_program_response_miss_at": null,
+     "timer_first_program_response_elapsed_time": 2802,
+     "timer_report_resolved_miss_at": null,
+     "timer_report_resolved_elapsed_time": null,
+     "timer_report_triage_miss_at": null,
+     "timer_report_triage_elapsed_time": null,
+     "vulnerability_information": "Placeholder body 7"
+    },
+    "relationships": {
+     "reporter": {
+      "data": {
+       "id": "4100003",
+       "type": "user",
+       "attributes": {
+        "reputation": 100,
+        "username": "quillback",
+        "name": "Placeholder Name",
+        "disabled": false,
+        "created_at": "2013-08-26T14:57:25.383Z",
+        "profile_picture": {
+         "62x62": "/assets/avatars/placeholder.png",
+         "82x82": "/assets/avatars/placeholder.png",
+         "110x110": "/assets/avatars/placeholder.png",
+         "260x260": "/assets/avatars/placeholder.png"
+        },
+        "bio": "Placeholder bio",
+        "website": null,
+        "location": "Placeholder location",
+        "hackerone_triager": false
+       }
+      }
+     },
+     "collaborators": {
+      "data": []
+     },
+     "program": {
+      "data": {
+       "id": "12345",
+       "type": "program",
+       "attributes": {
+        "handle": "kestrel",
+        "created_at": "2025-11-19T06:18:33.645Z",
+        "updated_at": "2026-01-15T20:11:34.503Z"
+       }
+      }
+     },
+     "weakness": {
+      "data": {
+       "id": "1",
+       "type": "weakness",
+       "attributes": {
+        "name": "Placeholder weakness",
+        "description": "Placeholder description",
+        "external_id": "cwe-0",
+        "created_at": "2021-12-15T12:50:34.341Z"
+       }
+      }
+     },
+     "bounties": {
+      "data": []
+     },
+     "custom_field_values": {
+      "data": []
+     },
+     "inboxes": {
+      "data": [
+       {
+        "id": "1",
+        "type": "inbox",
+        "attributes": {
+         "name": "Placeholder inbox",
+         "type": "default"
+        }
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "links": {}
+ }
+}
