@@ -207,7 +207,9 @@ export function preflight(config, env = process.env) {
       continue;
     }
     runnable.push(provider);
-    for (const name of c?.required?.secrets ?? []) {
+    // What this collector reads, whether or not the config lists it, plus
+    // whatever else the config asks for.
+    for (const name of new Set([...impl.secrets, ...(c?.required?.secrets ?? [])])) {
       if (typeof name !== "string" || name === "") continue;
       if (!env[name]) missing.push({ provider, secret: name });
     }

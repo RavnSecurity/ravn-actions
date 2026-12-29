@@ -23,7 +23,6 @@ async function collect({ metadata = {}, ...gh } = {}) {
     cwd,
     env: {
       RAVN_TOKEN: "ghp_fake_readonly",
-      RAVN_ACTOR: "reporter",
       RAVN_GITHUB_API: mock.origin,
       RAVN_NOTABILITY_PATH: join(REPO, "notability/notable-projects.txt"),
     },

@@ -21,22 +21,24 @@ on:
       ravn-base-url:
         description: >
           Base URL of Ravn's API, where the collector fetches this run's config.
-          An input rather than a constant so a staging control plane, or a local
-          mock during development, is a caller-side change and not a new
-          collector SHA to approve.
+          Leave it at the default. The value must be one listed in
+          scripts/lib/base-url.mjs, at this same commit; anything else stops the
+          run before collection. Local development runs the script directly
+          instead: see "Running against a local Ravn" in the README.
         type: string
         default: https://apps.ravnsecurity.io/api/reputation
     secrets:
       RAVN_READONLY_TOKEN:
         description: >
-          Fine-grained PAT with read-only scopes (contents: none needed; just
-          "Read access to metadata" + account-level read). Used to see the
-          user's full activity picture. Only aggregates ever leave the runner.
+          Required. Fine-grained PAT with read-only scopes (contents: none
+          needed; just "Read access to metadata" + account-level read). The
+          account that owns it is the account the digest is about. Only
+          aggregates ever leave the runner.
 
           ❗Deliberately NOT named GH_TOKEN: that is the GitHub CLI's own
           credential variable, and using it would make the reporter's PAT the
           ambient credential for every tool in the job.
-        required: false
+        required: true
       H1_API_IDENTIFIER:
         description: >
           Your HackerOne username — the handle you log in with.
@@ -60,6 +62,8 @@ jobs:
       contents: read
       id-token: write        # OIDC token: config fetch (security-005) AND Sigstore signing
       attestations: write    # write to the attestations API
+    # Every `uses:` below is a full commit SHA with its version in a comment, so an
+    # approved collector SHA fixes these too. test/workflow-pins.test.mjs checks it.
     steps:
       # ── The script pin. This step is the fix for RavnSecurity/ravn-actions#8.
       #
@@ -217,7 +221,7 @@ jobs:
       # to read `ravn.config.yml`, which security-005 retires — so the collector now
       # touches nothing in the repository it runs in.
       - name: Checkout ravn-actions (pinned)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: RavnSecurity/ravn-actions
           ref: ${{ steps.pin.outputs.sha }}
@@ -243,7 +247,7 @@ jobs:
           echo "Collector code and attested claim agree at ${EXPECTED_SHA}."
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
 
@@ -292,11 +296,9 @@ jobs:
       - name: Collect + digest
         id: collect
         env:
-          # Prefer the read-only PAT (full account visibility). Fall back to
-          # GITHUB_TOKEN, which only sees this repo — still useful for a
-          # public-only digest.
-          RAVN_TOKEN: ${{ secrets.RAVN_READONLY_TOKEN || github.token }}
-          RAVN_ACTOR: ${{ github.actor }}
+          # The reporter's PAT and nothing else: the digest's subject is the
+          # account this token belongs to.
+          RAVN_TOKEN: ${{ secrets.RAVN_READONLY_TOKEN }}
         run: |
           node .ravn-actions/scripts/collect.mjs
           echo "digest-path=profile-digest.json" >> "$GITHUB_OUTPUT"
@@ -310,7 +312,7 @@ jobs:
       # file; anything added after it, or carried beside it, is not signed.
       - name: Attest digest
         id: attest
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: profile-digest.json
 
@@ -339,7 +341,7 @@ jobs:
           echo "Bundle self-check OK ($actual)"
 
       - name: Upload digest artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ravn-profile-digest
           path: |

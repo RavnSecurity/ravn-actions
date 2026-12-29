@@ -21,7 +21,7 @@ const JOB = { id: "6b1f0a3e-1f7c-4a2b-9f11-6c9a2f0f7e21", expiresAt: "2026-08-24
 const envFor = (ravn, extra = {}) => ({
   ACTIONS_ID_TOKEN_REQUEST_URL: ravn.oidcRequestUrl,
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: "runtime-request-token",
-  RAVN_BASE_URL: ravn.origin,
+  RAVN_DEV_BASE_URL: ravn.origin,
   RAVN_READONLY_TOKEN: "ghp_fake_readonly",
   // ❗Present because the shared fixture asks for the `hackerone` collector too,
   //   and that provider is implemented now. Preflight refuses a run whose config
@@ -270,6 +270,19 @@ test("a missing required secret fails in preflight, naming the secret", async ()
   assert.match(r.stderr, /Nothing has been collected/);
   // The reporter still sees the config they were handed, even on a failed run.
   assert.match(r.stdout, /Resolved collection config/);
+  assert.throws(() => readFileSync(join(cwd, "ravn-collection-config.json")));
+});
+
+test("the PAT is required even when the config does not list it", async () => {
+  const config = { version: 1, type: "profile", collectors: [{ provider: "github", metadata: {} }] };
+  const ravn = await startRavn({ respond: () => ({ status: 200, body: { job: JOB, config } }) });
+  const cwd = scratch();
+  const r = await run("fetch-config.mjs", { cwd, env: envFor(ravn, { RAVN_READONLY_TOKEN: "" }) });
+  await ravn.close();
+
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /RAVN_READONLY_TOKEN {2}\(required by the 'github' collector\)/);
+  assert.match(r.stderr, /github\.com\/settings\/personal-access-tokens\/new/);
   assert.throws(() => readFileSync(join(cwd, "ravn-collection-config.json")));
 });
 

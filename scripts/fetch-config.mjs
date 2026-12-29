@@ -27,7 +27,8 @@
  * whoever minted the PAT the collector then reads the account with (D2).
  *
  * Usage: node scripts/fetch-config.mjs
- *   RAVN_BASE_URL                  Ravn API base (a workflow input, not baked in)
+ *   RAVN_BASE_URL                  Ravn API base; must be listed in lib/base-url.mjs
+ *   RAVN_DEV_BASE_URL              local development only: a loopback base, refused in Actions
  *   RAVN_OIDC_AUDIENCE             defaults to https://ravnsecurity.io
  *   RAVN_COLLECTION_CONFIG                where to write the response (default ravn-collection-config.json)
  *   ACTIONS_ID_TOKEN_REQUEST_URL   set by Actions when the job has `id-token: write`
@@ -35,10 +36,10 @@
  */
 
 import { writeFileSync } from "node:fs";
+import { resolveBaseUrl } from "./lib/base-url.mjs";
 import { collectorFor, describeRefusal, preflight, validateResponse } from "./lib/collection.mjs";
 import { resolveConfig } from "./lib/config.mjs";
 
-const BASE_URL = (process.env.RAVN_BASE_URL || "").replace(/\/+$/, "");
 const AUDIENCE = process.env.RAVN_OIDC_AUDIENCE || "https://ravnsecurity.io";
 const OUT = process.env.RAVN_COLLECTION_CONFIG || "ravn-collection-config.json";
 
@@ -97,9 +98,8 @@ async function mintOidcToken() {
   return token;
 }
 
-async function fetchConfig(token) {
-  if (!BASE_URL) die("RAVN_BASE_URL is empty. Pass the `ravn-base-url` input to the collector.");
-  const endpoint = `${BASE_URL}/attestations/config`;
+async function fetchConfig(baseUrl, token) {
+  const endpoint = `${baseUrl}/attestations/config`;
 
   // ❗No request body, by design (ADR §4). Owner, repo, actor, event and runner
   // all arrive in the verified claims; a body would be unauthenticated input
@@ -107,12 +107,13 @@ async function fetchConfig(token) {
   const res = await fetch(endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-  }).catch((e) =>
-    die(
-      `Could not reach ${endpoint}: ${e.message}\n` +
-        "  Nothing has been collected. If Ravn is up, check the `ravn-base-url` input.",
-    ),
-  );
+    // The config comes from the listed URL itself, so a redirect is not followed.
+    redirect: "manual",
+  }).catch((e) => die(`Could not reach ${endpoint}: ${e.message}\n  Nothing has been collected.`));
+
+  if (res.status >= 300 && res.status < 400) {
+    die(`${endpoint} answered with a redirect (HTTP ${res.status}), which the collector does not follow.\n  Nothing has been collected.`);
+  }
 
   const text = await res.text();
   let body = null;
@@ -159,8 +160,16 @@ async function fetchConfig(token) {
 }
 
 async function main() {
+  // First, before a token exists to send anywhere.
+  let baseUrl;
+  try {
+    baseUrl = resolveBaseUrl();
+  } catch (e) {
+    die(`${e.message}\n\nNothing has been collected.`);
+  }
+
   const token = await mintOidcToken();
-  const { body, text } = await fetchConfig(token);
+  const { body, text } = await fetchConfig(baseUrl, token);
 
   console.log(`Collection job ${body.job.id} (expires ${body.job.expiresAt})`);
   console.log("");
@@ -202,6 +211,13 @@ async function main() {
         "",
         ...missing.map((m) => `  - ${m.secret}  (required by the '${m.provider}' collector)`),
         "",
+        ...(missing.some((m) => m.secret === "RAVN_READONLY_TOKEN")
+          ? [
+              "RAVN_READONLY_TOKEN is a read-only personal access token for your own GitHub",
+              "account. Create one at https://github.com/settings/personal-access-tokens/new",
+              "",
+            ]
+          : []),
         "Set it as a repository secret and re-run. Nothing has been collected.",
       ].join("\n"),
     );
