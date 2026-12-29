@@ -1,0 +1,258 @@
+# Ravn-published reusable workflow: export one HackerOne program.
+#
+# Runs in the program owner's own repository. It reads who reported and how each
+# report was decided, writes that to one file, signs it, and leaves it on the run.
+# The HackerOne token stays in that repository: Ravn never sees it.
+#
+# A sibling of collect-profile.yml, and a reusable workflow for the same reason: the
+# signing certificate then names THIS file at THIS commit, whatever else the caller does.
+#
+# ❗The log shows counts only. The caller's repository may be public, so nothing here
+# may print a handle, a report id or a title.
+#
+# The caller's `run-name` should contain the job id, so its run can be found. See
+# "Exporting a program" in the README.
+name: Ravn Program Export
+
+on:
+  workflow_call:
+    inputs:
+      job-id:
+        description: The id of the import this run is for, from its page in Ravn.
+        type: string
+        required: true
+      ravn-base-url:
+        description: >
+          Base URL of Ravn's API. Leave it at the default. The value must be one listed
+          in scripts/lib/base-url.mjs, at this same commit.
+        type: string
+        default: https://apps.ravnsecurity.io/api/reputation
+    secrets:
+      H1_PROGRAM_API_NAME:
+        description: The name of your HackerOne API token. Not a username.
+        required: true
+      H1_PROGRAM_API_TOKEN:
+        description: >
+          The value of that token. It only needs to read this program's reports. Ravn
+          never sees it.
+        required: true
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    # ❗No `attestations: write`. GitHub keeps attestations for a private repository on
+    # some plans only, so the signature travels in the file and nowhere else.
+    permissions:
+      contents: read
+      id-token: write        # OIDC token: the job fetch AND Sigstore signing
+    # Every `uses:` below is a full commit SHA with its version in a comment, so an
+    # approved commit of this file fixes these too. test/export-workflow.test.mjs checks it.
+    steps:
+      # ── The script pin, the same as collect-profile.yml's, whose comment says why each
+      # part is there. ❗It has to be inline in both: this file is what the certificate
+      # names, and a shared script isn't trustworthy until this step has run. The two
+      # copies are tested to match, except for the file EXPECT_REF_PREFIX names.
+      - name: Resolve attested collector SHA (OIDC)
+        id: pin
+        shell: bash
+        env:
+          RAVN_OIDC_AUDIENCE: https://ravnsecurity.io
+          CTX_JOB_WORKFLOW_SHA: ${{ github.job_workflow_sha }}
+          EXPECT_REF_PREFIX: RavnSecurity/ravn-actions/.github/workflows/export-program.yml@
+        run: |
+          # --- ravn:pin-resolver:begin ---
+          # ❗The body between these markers is executed verbatim by
+          # test/pin-collector.test.mjs, which extracts it from this file rather
+          # than keeping a copy. The failure mode being guarded is silence, so the
+          # tested text and the shipped text must be the same text.
+          set -euo pipefail
+
+          die() {
+            echo "::error::$1"
+            shift
+            [ "$#" -eq 0 ] || printf '%s\n' "$@"
+            echo "Nothing has been checked out, and nothing has been collected."
+            exit 1
+          }
+
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            die "No OIDC token endpoint is available to this job." \
+                "ACTIONS_ID_TOKEN_REQUEST_URL is empty, which means one of:" \
+                "  - the job is missing 'permissions: id-token: write';" \
+                "  - an organisation or enterprise policy disables OIDC for this repository;" \
+                "  - this is not a GitHub-hosted Actions run at all." \
+                "The attested collector SHA can only be read from that token."
+          fi
+
+          if ! response=$(curl -sS --max-time 30 \
+                -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+                -H "Accept: application/json" \
+                "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${RAVN_OIDC_AUDIENCE}"); then
+            die "Could not reach the Actions OIDC token endpoint."
+          fi
+
+          token=$(printf '%s' "$response" | jq -r '.value // empty')
+          [ -n "$token" ] || die "The Actions OIDC endpoint returned no token value."
+          echo "::add-mask::${token}"
+
+          # A JWT is header.payload.signature; the claims are the middle segment.
+          payload=${token#*.}
+          payload=${payload%%.*}
+          if [ -z "$payload" ] || [ "$payload" = "$token" ]; then
+            die "The Actions OIDC endpoint returned something that is not a JWT."
+          fi
+
+          # ❗JWT segments are base64URL WITHOUT PADDING: '-' and '_' stand in for
+          # '+' and '/', and trailing '=' is stripped. `base64 -d` speaks neither
+          # dialect. Translate the alphabet and restore the padding, or the decode
+          # fails on most tokens and succeeds on some — which reads as flaky
+          # rather than as wrong, and is the worst way for this to break.
+          b64=$(printf '%s' "$payload" | tr '_-' '/+')
+          case $(( ${#b64} % 4 )) in
+            0) ;;
+            2) b64="${b64}==" ;;
+            3) b64="${b64}=" ;;
+            *) die "The OIDC token payload is not valid base64url (impossible length)." ;;
+          esac
+
+          if ! claims=$(printf '%s' "$b64" | base64 -d 2>/dev/null); then
+            die "Could not base64url-decode the OIDC token payload."
+          fi
+          if ! printf '%s' "$claims" | jq -e . >/dev/null 2>&1; then
+            die "The OIDC token payload did not decode to JSON."
+          fi
+
+          sha=$(printf '%s' "$claims" | jq -r '.job_workflow_sha // empty')
+          ref=$(printf '%s' "$claims" | jq -r '.job_workflow_ref // empty')
+
+          # ⚠️ FAIL CLOSED, here and below. Missing, empty or malformed aborts the
+          # run. There is deliberately NO fallback — not to a branch, not to
+          # github.sha, not to the context value: falling back is the entire bug
+          # this step replaces, and it is invisible when it happens.
+          if [ -z "$sha" ]; then
+            die "The OIDC token carries no usable 'job_workflow_sha' claim (absent, or present and empty)." \
+                "Refusing to check the collector out, because the only remaining options" \
+                "are a branch or a guess — and either one signs a digest for code that" \
+                "nobody attested."
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            die "The 'job_workflow_sha' claim is not a 40-character commit SHA: '${sha}'" \
+                "Refusing to check the collector out."
+          fi
+          case "$ref" in
+            "${EXPECT_REF_PREFIX}"*) ;;
+            *) die "The OIDC token's 'job_workflow_ref' does not name this collector: '${ref}'" \
+                   "Expected it to start with '${EXPECT_REF_PREFIX}'." \
+                   "This is what a non-cross-repo invocation looks like: job_workflow_sha is" \
+                   "then a real SHA of the CALLER's workflow file, in the wrong repository." ;;
+          esac
+
+          echo "Collector SHA resolved from OIDC claim job_workflow_sha: ${sha}"
+          echo "  job_workflow_ref:                                     ${ref}"
+          echo "  github.job_workflow_sha (context, unused, expected empty): '${CTX_JOB_WORKFLOW_SHA:-}'"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+          # --- ravn:pin-resolver:end ---
+
+      # ❗`ref` comes from the step above. An empty one would mean the default branch.
+      - name: Checkout ravn-actions (pinned)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: RavnSecurity/ravn-actions
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .ravn-actions
+
+      - name: Verify the checkout is at the attested commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git -C .ravn-actions rev-parse HEAD)
+          echo "collector checkout HEAD:   ${actual}"
+          echo "attested job_workflow_sha: ${EXPECTED_SHA}"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Collector checkout is at ${actual}, not the attested ${EXPECTED_SHA}. Refusing to collect."
+            exit 1
+          fi
+          echo "Collector code and attested claim agree at ${EXPECTED_SHA}."
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      # Asks Ravn for the job, checks the secrets, then reads the program. Writes
+      # program-export.json only if all of it worked.
+      - name: Export the program
+        env:
+          RAVN_BASE_URL: ${{ inputs.ravn-base-url }}
+          RAVN_JOB_ID: ${{ inputs.job-id }}
+          H1_PROGRAM_API_NAME: ${{ secrets.H1_PROGRAM_API_NAME }}
+          H1_PROGRAM_API_TOKEN: ${{ secrets.H1_PROGRAM_API_TOKEN }}
+          # Who can read this log. ❗From GitHub's event, never from an input.
+          RAVN_REPO_VISIBILITY: ${{ github.event.repository.visibility }}
+        run: node .ravn-actions/scripts/export-program.mjs
+
+      # Signed with public Sigstore. actions/attest-build-provenance picks GitHub's own
+      # Sigstore in a private repository, which not every plan has, so this calls cosign.
+      #
+      # ❗The binary is pinned by its SHA-256, here in the attested file. A release that
+      # was replaced under the same version doesn't run.
+      #
+      # Public for good: the repository, this workflow and the run, from the certificate,
+      # and the file's hash. Nothing from inside the file.
+      - name: Sign the file
+        shell: bash
+        env:
+          COSIGN_VERSION: v2.6.6
+          COSIGN_SHA256: 5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905
+          BUILDER: RavnSecurity/ravn-actions/.github/workflows/export-program.yml@${{ steps.pin.outputs.sha }}
+        run: |
+          # --- ravn:sign:begin ---
+          set -euo pipefail
+          cosign="${RUNNER_TEMP}/cosign"
+          curl -fsSL --retry 3 --max-time 300 -o "$cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  ${cosign}" | sha256sum --check --strict
+          chmod +x "$cosign"
+
+          jq -n '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: { workflow: {
+                "ref": env.GITHUB_REF,
+                repository: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)",
+                path: (env.GITHUB_WORKFLOW_REF | split("@")[0] | ltrimstr("\(env.GITHUB_REPOSITORY)/"))
+              } },
+              resolvedDependencies: [{
+                uri: "git+\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)@\(env.GITHUB_REF)",
+                digest: { gitCommit: env.GITHUB_SHA }
+              }]
+            },
+            runDetails: {
+              builder: { id: "\(env.GITHUB_SERVER_URL)/\(env.BUILDER)" },
+              metadata: { invocationId: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)/actions/runs/\(env.GITHUB_RUN_ID)/attempts/\(env.GITHUB_RUN_ATTEMPT)" }
+            }
+          }' > "${RUNNER_TEMP}/predicate.json"
+
+          "$cosign" attest-blob --yes \
+            --type slsaprovenance1 --predicate "${RUNNER_TEMP}/predicate.json" \
+            --new-bundle-format --bundle "${RUNNER_TEMP}/signature.json" \
+            --oidc-provider github-actions \
+            program-export.json
+          # --- ravn:sign:end ---
+
+      - name: Put the file and its signature together
+        run: node .ravn-actions/scripts/bundle-program.mjs "$RUNNER_TEMP/signature.json"
+
+      # ravn-program-bundle.json is the one to give Ravn. program-export.json is the
+      # same content on its own, to read first.
+      - name: Leave the file on the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ravn-program-export
+          path: |
+            program-export.json
+            ravn-program-bundle.json
+          if-no-files-found: error
+          retention-days: 30

@@ -119,14 +119,25 @@ export function supportAddress({ support, link }) {
   return null;
 }
 
-/** Format a refusal for the run log: what happened, and where to go about it. */
-export function describeRefusal({ status, code, message, link, support }) {
-  const known = code && Object.hasOwn(REFUSALS, code);
+/**
+ * Format a refusal for the run log: what happened, and where to go about it.
+ * `guidance` and `portal` default to a reporter's.
+ */
+export function describeRefusal({
+  status,
+  code,
+  message,
+  link,
+  support,
+  guidance = REFUSALS,
+  portal = PORTAL_URL,
+}) {
+  const known = code && Object.hasOwn(guidance, code);
   const lines = [
     `Ravn refused the config request: ${code ?? "unknown"}${status ? ` (HTTP ${status})` : ""}`,
   ];
   if (message && !(known && REASONLESS_CODES.has(code))) lines.push(`  ${message}`);
-  if (known) lines.push(`  ${REFUSALS[code]}`);
+  if (known) lines.push(`  ${guidance[code]}`);
   else if (!message) lines.push("  Ravn returned no code this collector version recognises.");
   const isMailto = typeof link === "string" && /^mailto:/i.test(link);
   if (known && Object.hasOwn(SUPPORT_CODES, code)) {
@@ -138,7 +149,7 @@ export function describeRefusal({ status, code, message, link, support }) {
     if (link && !isMailto) lines.push(`  ${link}`);
     return lines.join("\n");
   }
-  lines.push(`  ${link ? link : `${PORTAL_URL}  (Ravn sent no deeplink with this refusal)`}`);
+  lines.push(`  ${link ? link : `${portal}  (Ravn sent no deeplink with this refusal)`}`);
   return lines.join("\n");
 }
 
