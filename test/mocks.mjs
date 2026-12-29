@@ -36,6 +36,15 @@ const readBody = (req) =>
     req.on("end", () => resolve(data));
   });
 
+/** Send a test's own answer, if it gave one. */
+const answered = (res, answer) => {
+  if (!answer) return false;
+  const { status = 200, body, headers = {} } = answer;
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(typeof body === "string" ? body : JSON.stringify(body));
+  return true;
+};
+
 /**
  * Ravn's side: the Actions OIDC token endpoint (which is GitHub's, but lives
  * here so one server covers the whole exchange) and POST /attestations/config.
@@ -89,6 +98,9 @@ export async function startGitHub({
   userReposStatus = 200,
   publicReposStatus = 200,
   publicRepoCount = null,
+  // Answers first: `(call) => ({status, body, headers}) | null`, where `call` is
+  // `{path, query, variables}`. A string body is sent as it is.
+  respond = () => null,
 } = {}) {
   const calls = [];
 
@@ -128,6 +140,8 @@ export async function startGitHub({
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    const gql = req.method === "POST" ? JSON.parse(await readBody(req)) : {};
+    if (answered(res, respond({ path: url.pathname, ...gql }))) return;
 
     if (req.method === "GET" && url.pathname === "/user") {
       return userStatus === 200 ? json(200, user) : json(userStatus, { message: "Bad credentials" });
@@ -156,7 +170,7 @@ export async function startGitHub({
     }
 
     if (req.method === "POST" && url.pathname === "/graphql") {
-      const { query, variables } = JSON.parse(await readBody(req));
+      const { query, variables } = gql;
       const year = Number(String(variables?.from ?? "").slice(0, 4));
 
       if (query.includes("search(")) {
@@ -218,11 +232,15 @@ export async function startHackerOne({
   userId = 88213,
   reports = null,
   earnings = null,
+  // Who the reports name. The caller, unless a test says otherwise.
+  reportedBy = null,
+  // As in `startGitHub`, for calls whose credential was accepted.
+  respond = () => null,
 } = {}) {
   const calls = [];
   const expected = `Basic ${Buffer.from(`${identifier}:${token}`).toString("base64")}`;
 
-  const reporter = { id: userId, type: "user", attributes: { username } };
+  const reporter = reportedBy ?? { id: userId, type: "user", attributes: { username } };
   const report = (over) => ({
     id: String(over.id),
     type: "report",
@@ -267,6 +285,12 @@ export async function startHackerOne({
 
     const page = Number(url.searchParams.get("page[number]") ?? 1);
 
+    if (answered(res, respond({ path: url.pathname }))) return;
+
+    // Shape from the "profile found" example in HackerOne's hacker API docs.
+    if (url.pathname === "/v1/hackers/me") {
+      return json(200, { data: { id: String(userId), type: "user", attributes: { username } } });
+    }
     if (url.pathname === "/v1/hackers/me/reports") {
       return json(200, { data: page === 1 ? (reports ?? DEFAULT_REPORTS) : [] });
     }

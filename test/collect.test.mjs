@@ -149,3 +149,85 @@ for (const status of [401, 403, 500]) {
     assert.ok(!existsSync(digest), "a digest was written");
   });
 }
+
+for (const token of ["gho_app", "ghu_app", "ghs_app", "0123456789abcdef0123456789abcdef01234567"]) {
+  test(`a token that is not a personal access token is refused unused: ${token.slice(0, 4)}`, async () => {
+    const { r, calls, digest } = await collect({ env: { RAVN_TOKEN: token } });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /::error::RAVN_READONLY_TOKEN is not a personal access token/);
+    assert.deepEqual(calls, [], "the token was sent somewhere");
+    assert.ok(!existsSync(digest));
+    assert.ok(!r.out.includes(token), "the token was printed");
+  });
+}
+
+for (const token of ["github_pat_fake", "ghp_fake"]) {
+  test(`a personal access token is accepted: ${token}`, async () => {
+    const { r } = await collect({ env: { RAVN_TOKEN: token } });
+    assert.equal(r.code, 0, r.out);
+  });
+}
+
+/** `/user` answers like this; the advice must match the first pattern and not the second. */
+const BLAMES_TOKEN = /expired|Create a new one|token's permissions/;
+const USER_FAILURES = [
+  ["401", { status: 401, body: { message: "Bad credentials" } }, /expired or revoked/, /rate-limiting|re-run later/],
+  ["403", { status: 403, body: { message: "Resource protected by SAML" } }, /token's permissions/, /rate-limiting|expired/],
+  ["403 with no quota left", { status: 403, headers: { "x-ratelimit-remaining": "0" }, body: { message: "Slow down" } }, /rate-limiting/, BLAMES_TOKEN],
+  ["403 rate limit, by its message", { status: 403, body: { message: "You have exceeded a secondary rate limit" } }, /rate-limiting/, BLAMES_TOKEN],
+  ["429", { status: 429, body: { message: "Too many requests" } }, /rate-limiting/, BLAMES_TOKEN],
+  ["503", { status: 503, body: { message: "Unicorn" } }, /token is not the problem/, BLAMES_TOKEN],
+];
+for (const [name, answer, says, never] of USER_FAILURES) {
+  test(`/user ${name}: GitHub's reason is shown, and the advice fits it`, async () => {
+    for (const visibility of ["private", "public"]) {
+      const { r } = await collect({
+        env: { RAVN_REPO_VISIBILITY: visibility },
+        respond: ({ path }) => (path === "/user" ? answer : null),
+      });
+      assert.equal(r.code, 1);
+      assert.equal(r.stderr.includes(`GitHub said: ${answer.body.message}`), visibility === "private", r.stderr);
+      assert.match(r.stderr, says);
+      assert.doesNotMatch(r.stderr, never);
+    }
+  });
+}
+
+test("GitHub unreachable: the token is not blamed", async () => {
+  const { r } = await collect({ env: { RAVN_GITHUB_API: "http://127.0.0.1:1" } });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /GET \/user -> no response/);
+  assert.match(r.stderr, /token is not the problem/);
+});
+
+test("a GitHub message that holds the token is not printed", async () => {
+  const { r } = await collect({
+    env: { RAVN_REPO_VISIBILITY: "private" },
+    respond: () => ({ status: 401, body: { message: "Bad token ghp_fake_readonly" } }),
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /GitHub said: \(message withheld/);
+  assert.ok(!r.out.includes("ghp_fake_readonly"));
+});
+
+for (const [visibility, why] of [
+  ["public", "this log is public"],
+  ["internal", "this log may be public"],
+  ["", "this log may be public"],
+  [undefined, "this log may be public"],
+]) {
+  test(`visibility ${JSON.stringify(visibility)}: GitHub's message is held back, with the way to see it`, async () => {
+    const { r } = await collect({
+      env: visibility === undefined ? {} : { RAVN_REPO_VISIBILITY: visibility },
+      respond: () => ({ status: 403, body: { message: "hidden-org forbids this token" } }),
+    });
+    assert.equal(r.code, 1);
+    assert.ok(!r.out.includes("hidden-org"), r.out);
+    assert.match(r.stderr, /GET \/user -> 403/);
+    assert.match(r.stderr, /token's permissions/);
+    const held = r.stderr.split("\n").filter((l) => l.includes(`held back because ${why}`));
+    assert.equal(held.length, 1, r.stderr);
+    assert.match(held[0], /run this locally: curl -sS -H "Authorization: Bearer \$RAVN_READONLY_TOKEN" 'http[^']+\/user'$/);
+    assert.ok(!r.out.includes("ghp_fake_readonly"));
+  });
+}

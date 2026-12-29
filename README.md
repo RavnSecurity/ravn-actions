@@ -100,7 +100,8 @@ not followed.
 ❗**The token is a channel credential, not an identity.** It proves which repository, workflow
 and commit are executing. Who the reporter *is* still comes from the account behind
 `RAVN_READONLY_TOKEN` — the PAT they mint, that Ravn never holds. GitHub's `/user` names that
-account, and if it doesn't answer, the run stops with no digest.
+account, and if it doesn't answer, the run stops with no digest. Only personal access tokens
+(`github_pat_`, `ghp_`) are accepted: `/user` also answers for a token an app was given.
 
 ❗**You still see what you agreed to share, and so does a triager.** Server-delivered config
 would otherwise move "what you share" from the reporter to Ravn's server. Two things prevent
@@ -174,6 +175,22 @@ public listing itself fails, none of those observations is recorded: the reason,
 status, goes to the run log, to `warnings`, and to a top-level `unavailable` list. Before this,
 any error from `/user/repos` was signed as "0 public repos, no languages".
 
+**The same goes for every other GitHub call.** What failed is left out, and listed in the run
+log, `warnings`, `unavailable` and `profile-summary.md`:
+
+| what failed | what the digest says |
+| --- | --- |
+| merged-PR search for a project | no `github.upstream_contribution` for that project |
+| upstream contributions for a year | `prs_opened`, `commits`, `first_year` and `last_year` are `null` on every project: they span the window, so they would be too low. `merged_prs` has its own search and stays |
+| contribution totals for a year | no `github.contribution_year` for that year |
+| organization lookup | no `github.org` |
+
+❗**An API's own error message is printed only in a private repository's run log**, and withheld
+there too if it holds a credential. A public repository's log is public, and the message can name
+things that aren't. So a public run, or one whose visibility GitHub doesn't state, prints the
+status, what to do about it, and the command that shows the full message locally. The digest and
+summary only ever carry the call and its status.
+
 ### HackerOne: what you have FOUND
 
 The GitHub collector answers "what has this person built". The HackerOne collector answers
@@ -220,11 +237,12 @@ once already; one wording everywhere is what keeps a fix from being half-applied
 Neither ever reaches Ravn. Both are read inside your own runner.
 
 **Identity comes from the API, never from the credential.** Because the username is a value
-you typed, it proves nothing about who you are — so the collector reads the authenticated
-account from the `reporter` relationship on your own reports (there is no documented
-`/hackers/me` on the hacker API). A hacker with no reports cannot be identified this way, and
-the collector **refuses** rather than falling back to a handle you typed. Refusing is the
-feature: a self-declared handle is the exact thing this design exists not to trust.
+you typed, it proves nothing about who you are — so the collector asks
+[`GET /hackers/me`](https://api.hackerone.com/hacker-resources/#profile-get-profile), HackerOne's
+own-profile endpoint. It doesn't use the `reporter` on your reports: HackerOne doesn't say whether
+a report you only collaborated on is listed too, and that one would name somebody else. If the
+profile names no account, the collector **refuses** rather than falling back to a handle you
+typed. It also refuses if a report gives your username a different id from your profile's.
 
 What is collected, all of it opt-out-able and two of them opt-in only:
 
@@ -481,6 +499,7 @@ PRs: the merge commit on `main`). After a collector change lands:
 - `scripts/collect.mjs` — the collection script; config-driven redaction, aggregates only.
 - `scripts/lib/collection.mjs` — the runner's side of `ravn.collection-config/v1`: the provider
   registry, the refusal table, preflight.
+- `scripts/lib/api-error.mjs` — a failed API call, and the check its message passes before printing.
 - `scripts/lib/base-url.mjs` — the Ravn API URLs this collector version talks to.
 - `scripts/lib/config.mjs` — sharing preferences and their conservative defaults. ❗Deliberately
   dependency-free, like everything else here: this runs in the reporter's environment against a

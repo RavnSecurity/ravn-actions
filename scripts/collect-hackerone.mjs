@@ -28,21 +28,24 @@
  * ── Identity ───────────────────────────────────────────────────────────────
  *
  * ❗Read from the API's own answer about the caller, never from the credential
- * and never from config. A reporter who has filed no reports cannot be
- * identified this way, and this refuses rather than falling back to something
- * they typed. Refusing is the feature.
+ * and never from config. If `GET /hackers/me` does not name an account, this
+ * refuses rather than falling back to something the reporter typed. Refusing is
+ * the feature.
  */
 
 import { writeFileSync } from "node:fs";
 import {
   HackerOneError,
   authHeader,
+  conflictingId,
   earningsObservation,
   getAll,
+  getPage,
   identityFrom,
   observationsFrom,
   resolveH1Config,
 } from "./lib/hackerone.mjs";
+import { forLog } from "./lib/api-error.mjs";
 import { collectorFor, readDeliveredConfig } from "./lib/collection.mjs";
 
 const OUT = "hackerone-digest.json";
@@ -95,8 +98,18 @@ const auth = authHeader(IDENTIFIER, TOKEN);
 const years = Math.min(Math.max(Number(cfg.lookback_years) || 5, 1), 10);
 const since = new Date(Date.now() - years * 365 * 86_400_000).toISOString();
 
+let identity;
 let reports = [];
 try {
+  identity = identityFrom(await getPage(fetchImplementation(), auth, "/hackers/me"));
+  if (!identity) {
+    die(
+      "Could not establish which HackerOne account this token belongs to.",
+      "HackerOne's own-profile endpoint (/hackers/me) answered without naming an account. Ravn will",
+      "not fall back to a handle you typed: a self-declared handle is exactly what this collector",
+      "exists not to trust. Nothing was collected from HackerOne.",
+    );
+  }
   const page = await getAll(fetchImplementation(), auth, "/hackers/me/reports");
   reports = page.items;
   if (page.truncated) {
@@ -107,23 +120,22 @@ try {
     );
   }
 } catch (err) {
-  if (err instanceof HackerOneError) die(err.message);
+  if (err instanceof HackerOneError) {
+    die(err.message, ...[err.detail && `HackerOne said: ${err.detail}`, err.held].filter(Boolean));
+  }
   throw err;
 }
 
-console.log(`Fetched ${reports.length} report(s) from the HackerOne hacker API.`);
-
-const identity = identityFrom(reports);
-if (!identity) {
+const otherId = conflictingId(identity, reports);
+if (otherId !== null) {
   die(
-    "Could not establish which HackerOne account this token belongs to.",
-    "Identity is read from the reports the API returns for the authenticated caller, and this",
-    "account has none that name a reporter. Ravn will not fall back to a handle you typed —",
-    "a self-declared handle is exactly what this collector exists not to trust.",
-    "",
-    "If you have filed reports and still see this, the token may lack read access to them.",
+    `HackerOne gives two ids for ${identity.username}: ${identity.id} on the profile, ${otherId} on a report.`,
+    "The collector can't tell which one is the account, so nothing was signed.",
+    "This is not something you can fix: please report it, with both ids.",
   );
 }
+
+console.log(`Fetched ${reports.length} report(s) from the HackerOne hacker API.`);
 
 console.log(`HackerOne identity resolved from the API: ${identity.username} (id ${identity.id})`);
 
@@ -147,6 +159,8 @@ if (cfg.share_bounty_totals) {
     if (observation) observations.push(observation);
     else warnings.push("bounty totals were requested, but the API returned no earnings");
   } catch (err) {
+    console.log(`Bounty totals could not be read: ${forLog(err)}`);
+    if (err.held) console.log(err.held);
     warnings.push(
       `bounty totals were requested but could not be read: ${
         err instanceof HackerOneError ? err.message : String(err)
