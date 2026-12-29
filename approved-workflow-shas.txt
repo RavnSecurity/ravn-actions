@@ -23,3 +23,5 @@ adac9b69a23a82f838f46622401ff2c6e8641aab
 48ae1276828e33451fd8f76b2a9b2d456e9784b4
 # 4003a59e31c60d50b4a46e85cfac0dec40b06a97 2026-12-29 RAVN_READONLY_TOKEN is required and names the account; ravn-base-url must be a listed Ravn URL; actions pinned by SHA (#38, ravn-platform#1080)
 4003a59e31c60d50b4a46e85cfac0dec40b06a97
+# 5d258a184f1946e8145bd64f4e4ae091a18d6bbc 2026-12-29 personal access tokens only; HackerOne account from /hackers/me; failed lookups left out, never signed as zero; API messages in private logs only (#42, ravn-platform#1114)
+5d258a184f1946e8145bd64f4e4ae091a18d6bbc
