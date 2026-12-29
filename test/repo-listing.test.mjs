@@ -79,7 +79,7 @@ for (const status of [403, 422]) {
     assert.equal(digest.unavailable.length, 1);
     assert.ok(digest.unavailable[0].observations.includes("github.language"));
     assert.match(digest.unavailable[0].reason, new RegExp(`-> ${status}`));
-    assert.match(r.out, new RegExp(`::warning::public repo listing failed .*-> ${status}`));
+    assert.match(r.out, new RegExp(`::warning::public repo listing failed.*-> ${status}`));
     // Everything else in the run still happened.
     assert.ok(of("github.upstream_contribution").length > 0);
   });

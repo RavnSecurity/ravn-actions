@@ -48,6 +48,7 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { ApiError, forLog, printable } from "./lib/api-error.mjs";
 import { collectorFor } from "./lib/collection.mjs";
 import { resolveConfig } from "./lib/config.mjs";
 import { isNotable, loadNotabilitySet } from "./lib/notability.mjs";
@@ -96,21 +97,93 @@ const headers = {
   "X-GitHub-Api-Version": "2022-11-28",
 };
 
-async function rest(path) {
-  const res = await fetch(`${API}${path}`, { headers });
-  if (!res.ok) throw new Error(`GET ${path} -> ${res.status}`);
-  return res.json();
+/** One GitHub call: the parsed body, or an ApiError carrying GitHub's own message. */
+async function call(what, path, init = {}) {
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, { ...init, headers });
+  } catch (err) {
+    throw new ApiError(`${what} -> no response`, {
+      detail: printable(err.cause?.message ?? err.message, [TOKEN]),
+    });
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = printable(body?.message, [TOKEN]);
+    throw new ApiError(`${what} -> ${res.status}`, {
+      status: res.status,
+      detail,
+      // GitHub answers a rate limit with 403 as well as 429.
+      rateLimited:
+        res.status === 429 ||
+        (res.status === 403 &&
+          (res.headers.get("x-ratelimit-remaining") === "0" ||
+            res.headers.has("retry-after") ||
+            /rate limit/i.test(detail ?? ""))),
+    });
+  }
+  if (body === null) throw new ApiError(`${what} -> ${res.status}, not JSON`, { status: res.status });
+  return body;
 }
 
-async function graphql(query, variables = {}) {
-  const res = await fetch(`${API}/graphql`, {
+const rest = (path) => call(`GET ${path}`, path);
+
+/** `what` names the query in an error: every GraphQL call has the same path. */
+async function graphql(what, query, variables = {}) {
+  const body = await call(what, "/graphql", {
     method: "POST",
-    headers,
     body: JSON.stringify({ query, variables }),
   });
-  const body = await res.json();
-  if (body.errors) throw new Error(JSON.stringify(body.errors));
+  if (body.errors) {
+    const said = [body.errors].flat().map((e) => e?.message).filter(Boolean).join("; ");
+    throw new ApiError(`${what} -> GraphQL error`, { status: 200, detail: printable(said, [TOKEN]) });
+  }
   return body.data;
+}
+
+/** One year of `contributionsCollection`, or a throw: a year with no answer is not a year of zeros. */
+async function contributionYear(what, login, year, fields) {
+  const data = await graphql(
+    what,
+    `query($login:String!,$from:DateTime!,$to:DateTime!){
+      user(login:$login){ contributionsCollection(from:$from,to:$to){ ${fields} } }
+    }`,
+    { login, from: `${year}-01-01T00:00:00Z`, to: `${year}-12-31T23:59:59Z` },
+  );
+  const c = data?.user?.contributionsCollection;
+  if (!c) throw new ApiError(`${what} -> no contributions in the response`, { status: 200 });
+  return c;
+}
+
+/**
+ * The kinds of token a person makes for themselves. ❗Nothing else is accepted:
+ * `/user` also answers for a token an app was given, and holding one of those
+ * doesn't make the account yours.
+ */
+const PERSONAL_TOKEN = /^(github_pat_|ghp_)/;
+const NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
+
+/** What to do about a failed `/user`. Only some failures are about the token. */
+function tokenAdvice(err) {
+  if (err.rateLimited) {
+    return "GitHub is rate-limiting this token. The token itself is fine: wait, then re-run. Limits reset within the hour.";
+  }
+  if (err.status === 0 || err.status >= 500) {
+    return "GitHub is not answering properly. Your token is not the problem: re-run later. Status: https://www.githubstatus.com";
+  }
+  if (err.status === 401) {
+    return (
+      "GitHub does not accept this token: it is mistyped, expired or revoked. Create a new one at\n" +
+      `  ${NEW_TOKEN_URL} and update the RAVN_READONLY_TOKEN repository secret.`
+    );
+  }
+  if (err.status === 403) {
+    return (
+      "GitHub knows this token but refused the request. Check the token's permissions, and whether your\n" +
+      "  account or organization restricts personal access tokens: https://github.com/settings/tokens"
+    );
+  }
+  return "This is not a response the collector expects. Re-run, and report it if it happens again.";
 }
 
 /**
@@ -120,6 +193,13 @@ async function graphql(query, variables = {}) {
  * whose token this is, the run stops and writes no digest.
  */
 async function tokenAccount() {
+  if (!PERSONAL_TOKEN.test(TOKEN)) {
+    console.error(
+      "::error::RAVN_READONLY_TOKEN is not a personal access token (github_pat_… or ghp_…). No digest was written.",
+    );
+    console.error(`  Create one for your own account at ${NEW_TOKEN_URL} and update the repository secret.`);
+    process.exit(1);
+  }
   let user;
   try {
     user = await rest("/user");
@@ -128,11 +208,8 @@ async function tokenAccount() {
       `::error::GitHub did not say which account RAVN_READONLY_TOKEN belongs to (${err.message}). ` +
         "No digest was written.",
     );
-    console.error(
-      "  Check that the RAVN_READONLY_TOKEN repository secret is a personal access token for your own\n" +
-        "  account and has not expired or been revoked, then re-run. Create a new one at\n" +
-        "  https://github.com/settings/personal-access-tokens/new",
-    );
+    if (err.detail) console.error(`  GitHub said: ${err.detail}`);
+    console.error(`  ${tokenAdvice(err)}`);
     process.exit(1);
   }
   if (!user?.login || !user?.id) {
@@ -212,6 +289,21 @@ async function main() {
   const observe = (type, subject, payload) =>
     digest.observations.push({ type, subject: String(subject ?? ""), payload });
 
+  /**
+   * Leave facts out because a call failed, and say so: with GitHub's own message
+   * in the run log, and without it in the digest and the summary. ❗A failure
+   * never becomes a zero, an empty list or a silent gap.
+   */
+  const leaveOut = (observations, what, err, subject) => {
+    console.log(`::warning::${what} (${forLog(err)})`);
+    warnings.push(`${what} (${err.message})`);
+    digest.unavailable.push({
+      observations,
+      ...(subject == null ? {} : { subject: String(subject) }),
+      reason: err.message,
+    });
+  };
+
   // ── account standing
   if (cfg.share_account_age) {
     const account = {
@@ -233,22 +325,22 @@ async function main() {
   if (cfg.share_contribution_totals) {
     const years = [];
     for (let y = startYear; y <= thisYear; y++) {
-      const data = await graphql(
-        `query($login:String!,$from:DateTime!,$to:DateTime!){
-          user(login:$login){
-            contributionsCollection(from:$from,to:$to){
-              totalCommitContributions
-              totalPullRequestContributions
-              totalPullRequestReviewContributions
-              totalIssueContributions
-              restrictedContributionsCount
-            }
-          }
-        }`,
-        { login, from: `${y}-01-01T00:00:00Z`, to: `${y}-12-31T23:59:59Z` },
-      ).catch(() => null);
-      const c = data?.user?.contributionsCollection;
-      if (!c) continue;
+      let c;
+      try {
+        c = await contributionYear(
+          `contribution totals ${y}`,
+          login,
+          y,
+          `totalCommitContributions
+           totalPullRequestContributions
+           totalPullRequestReviewContributions
+           totalIssueContributions
+           restrictedContributionsCount`,
+        );
+      } catch (err) {
+        leaveOut(["github.contribution_year"], `contribution totals for ${y} not recorded`, err, y);
+        continue;
+      }
       const row = {
         year: y,
         commits: c.totalCommitContributions,
@@ -261,7 +353,8 @@ async function main() {
       years.push(row);
       observe("github.contribution_year", y, row);
     }
-    digest.signals.contributions_by_year = years;
+    // Every year failed: no list at all, since an empty one reads as no activity.
+    if (years.length) digest.signals.contributions_by_year = years;
   }
 
   // ── ❗upstream contributions: the strongest thing in this file, and the only
@@ -272,9 +365,20 @@ async function main() {
         .map((r) => String(r ?? "").trim().toLowerCase())
         .filter((r) => /^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(r)),
     );
-    const candidates = await upstreamCandidates(login, startYear, thisYear);
+    const { seen: candidates, failed } = await upstreamCandidates(login, startYear, thisYear);
+    for (const { year, err } of failed) {
+      leaveOut(
+        ["github.upstream_contribution"],
+        `upstream contributions in ${year} could not be read; per-project commits, opened PRs and years not recorded`,
+        err,
+      );
+    }
+    // The per-project numbers span the whole window, so one missing year makes
+    // every one of them too low. The merged count is a search of its own.
+    const windowed = (value) => (failed.length ? null : value);
 
     let emitted = 0;
+    let complete = failed.length === 0;
     for (const [nameWithOwner, seen] of candidates) {
       const key = nameWithOwner.toLowerCase();
       const notable = isNotable(notability, key);
@@ -289,15 +393,22 @@ async function main() {
         break;
       }
 
-      const merged = await mergedPrCount(key, login);
+      let merged;
+      try {
+        merged = await mergedPrCount(key, login);
+      } catch (err) {
+        complete = false;
+        leaveOut(["github.upstream_contribution"], `contributions to ${key} not recorded`, err, key);
+        continue;
+      }
       if (merged === 0 && seen.commits === 0) continue;
 
       observe("github.upstream_contribution", key, {
         merged_prs: merged,
-        prs_opened: seen.prs,
-        commits: seen.commits,
-        first_year: seen.firstYear,
-        last_year: seen.lastYear,
+        prs_opened: windowed(seen.prs),
+        commits: windowed(seen.commits),
+        first_year: windowed(seen.firstYear),
+        last_year: windowed(seen.lastYear),
         stars: seen.stars,
         // ❗The distinction the whole design turns on. `notable` means the
         // project is on Ravn's published, attested list. `nominated` means the
@@ -308,7 +419,8 @@ async function main() {
       });
       emitted += 1;
     }
-    digest.signals.upstream_contributions = emitted;
+    // A count with something missing from it is not the count.
+    if (complete) digest.signals.upstream_contributions = emitted;
   }
 
   // ── repos, languages, orgs, security signal (v0 parity, now also observed)
@@ -322,10 +434,11 @@ async function main() {
   try {
     pub = await publicRepos(login);
   } catch (err) {
-    const msg = `public repo listing failed (${err.message}); repos, languages and security signal not recorded`;
-    console.log(`::warning::${msg}`);
-    warnings.push(msg);
-    digest.unavailable.push({ observations: REPO_FACTS, reason: err.message });
+    leaveOut(
+      REPO_FACTS,
+      "public repo listing failed; repos, languages and security signal not recorded",
+      err,
+    );
   }
 
   if (pub) {
@@ -338,9 +451,8 @@ async function main() {
         repoStats.private_count = await privateRepoCount();
       } catch (err) {
         // Unknown, said as unknown: never a 0 the token simply could not see.
-        const msg = `private repo count unavailable (${err.message})`;
-        console.log(`::warning::${msg}`);
-        warnings.push(msg);
+        console.log(`::warning::private repo count unavailable (${forLog(err)})`);
+        warnings.push(`private repo count unavailable (${err.message})`);
         repoStats.private_count = null;
       }
     }
@@ -392,10 +504,16 @@ async function main() {
   }
 
   if (cfg.share_org_memberships) {
-    const orgs = await rest(`/users/${login}/orgs`).catch(() => []);
-    const logins = orgs.map((o) => o.login);
-    digest.signals.public_orgs = logins;
-    for (const l of logins) observe("github.org", l, { login: l });
+    try {
+      const path = `/users/${login}/orgs`;
+      const orgs = await rest(path);
+      if (!Array.isArray(orgs)) throw new ApiError(`GET ${path} -> not a list`, { status: 200 });
+      const logins = orgs.map((o) => o.login);
+      digest.signals.public_orgs = logins;
+      for (const l of logins) observe("github.org", l, { login: l });
+    } catch (err) {
+      leaveOut(["github.org"], "organization memberships not recorded", err);
+    }
   }
 
   // ── ❗the reporter's own pointers. They ride inside the signed digest, which
@@ -470,9 +588,12 @@ async function main() {
  * is exactly why v0 could not see a single upstream contribution, and why the
  * strongest available signal was missing rather than weak. Capped at one year
  * per query by GitHub, hence the loop.
+ *
+ * Years that could not be read come back in `failed`, for the caller to report.
  */
 async function upstreamCandidates(login, startYear, endYear) {
   const seen = new Map();
+  const failed = [];
   const note = (repo, field, count, year) => {
     if (!repo?.nameWithOwner) return;
     const key = repo.nameWithOwner;
@@ -491,25 +612,25 @@ async function upstreamCandidates(login, startYear, endYear) {
   };
 
   for (let y = startYear; y <= endYear; y++) {
-    const data = await graphql(
-      `query($login:String!,$from:DateTime!,$to:DateTime!){
-        user(login:$login){
-          contributionsCollection(from:$from,to:$to){
-            pullRequestContributionsByRepository(maxRepositories:100){
-              repository{nameWithOwner isPrivate stargazerCount}
-              contributions{totalCount}
-            }
-            commitContributionsByRepository(maxRepositories:100){
-              repository{nameWithOwner isPrivate stargazerCount}
-              contributions{totalCount}
-            }
-          }
-        }
-      }`,
-      { login, from: `${y}-01-01T00:00:00Z`, to: `${y}-12-31T23:59:59Z` },
-    ).catch(() => null);
-    const c = data?.user?.contributionsCollection;
-    if (!c) continue;
+    let c;
+    try {
+      c = await contributionYear(
+        `upstream contributions ${y}`,
+        login,
+        y,
+        `pullRequestContributionsByRepository(maxRepositories:100){
+           repository{nameWithOwner isPrivate stargazerCount}
+           contributions{totalCount}
+         }
+         commitContributionsByRepository(maxRepositories:100){
+           repository{nameWithOwner isPrivate stargazerCount}
+           contributions{totalCount}
+         }`,
+      );
+    } catch (err) {
+      failed.push({ year: y, err });
+      continue;
+    }
     for (const e of c.pullRequestContributionsByRepository ?? []) {
       note(e.repository, "prs", e.contributions?.totalCount ?? 0, y);
     }
@@ -517,7 +638,7 @@ async function upstreamCandidates(login, startYear, endYear) {
       note(e.repository, "commits", e.contributions?.totalCount ?? 0, y);
     }
   }
-  return seen;
+  return { seen, failed };
 }
 
 /**
@@ -526,13 +647,19 @@ async function upstreamCandidates(login, startYear, endYear) {
  * ❗The number Ravn re-checks, so it is the number worth collecting. An
  * opened-PR count is not the same claim: anyone can open a pull request, and
  * "merged" is the word that means a maintainer agreed.
+ *
+ * ❗Throws when the search fails. "Could not count" is not "none merged".
  */
 async function mergedPrCount(nameWithOwner, login) {
+  const what = `merged PR search for ${nameWithOwner}`;
   const data = await graphql(
+    what,
     `query($q:String!){ search(query:$q, type:ISSUE, first:1){ issueCount } }`,
     { q: `repo:${nameWithOwner} author:${login} is:pr is:merged` },
-  ).catch(() => null);
-  return data?.search?.issueCount ?? 0;
+  );
+  const count = data?.search?.issueCount;
+  if (!Number.isInteger(count)) throw new ApiError(`${what} -> no count in the response`, { status: 200 });
+  return count;
 }
 
 /** Observation types that come from the public repo listing. */
@@ -591,7 +718,7 @@ function summarize(d) {
       .sort((a, b) => b.payload.merged_prs - a.payload.merged_prs)
       .slice(0, 20)) {
       lines.push(
-        `- **${o.subject}** — ${o.payload.merged_prs} merged PRs, ${o.payload.commits} commits`,
+        `- **${o.subject}** — ${o.payload.merged_prs} merged PRs, ${o.payload.commits ?? "unknown"} commits`,
       );
     }
     lines.push(``);

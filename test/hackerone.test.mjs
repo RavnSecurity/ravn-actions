@@ -104,11 +104,80 @@ test("❗the token IDENTIFIER never becomes the account handle", async () => {
   );
 });
 
-test("no reports means no identity, and the run REFUSES rather than guessing", async () => {
-  const { code, stderr } = await collect({ h1: { reports: [] } });
+test("❗a report that names somebody else does not change who the file is about", async () => {
+  const other = { id: 999, type: "user", attributes: { username: "someone-else" } };
+  const { code, fragment } = await collect({ h1: { reportedBy: other } });
+  assert.equal(code, 0);
+  assert.deepEqual(fragment.account, { source: "hackerone", external_id: "88213", handle: "ave.rez" });
+  assert.ok(!JSON.stringify(fragment).includes("someone-else"));
+});
+
+test("an account with no reports is still identified, by its own profile", async () => {
+  const { code, fragment } = await collect({ h1: { reports: [] } });
+  assert.equal(code, 0);
+  assert.equal(fragment.account.handle, "ave.rez");
+});
+
+test("a profile that names no account REFUSES the run, and never asks the reports", async () => {
+  const { code, stderr, mock } = await collect({
+    h1: { respond: ({ path }) => (path === "/v1/hackers/me" ? { body: { data: {} } } : null) },
+  });
   assert.notEqual(code, 0, "a collection that cannot identify its subject must fail");
   assert.match(stderr, /Could not establish which HackerOne account/i);
   assert.match(stderr, /self-declared handle/i);
+  assert.deepEqual(mock.calls, ["GET /v1/hackers/me"]);
+});
+
+test("a failed profile lookup stops the run, with HackerOne's own reason", async () => {
+  const { code, stderr, mock } = await collect({
+    h1: { respond: () => ({ status: 403, body: { errors: [{ status: 403, detail: "Token lacks access" }] } }) },
+  });
+  assert.notEqual(code, 0);
+  assert.match(stderr, /GET \/hackers\/me → 403/);
+  assert.match(stderr, /HackerOne said: Token lacks access/);
+  assert.deepEqual(mock.calls, ["GET /v1/hackers/me"]);
+});
+
+for (const status of [429, 503]) {
+  test(`HackerOne ${status}: the credential is not blamed`, async () => {
+    const { code, stderr } = await collect({ h1: { respond: () => ({ status, body: "<html>" }) } });
+    assert.notEqual(code, 0);
+    assert.match(stderr, new RegExp(String(status)));
+    assert.doesNotMatch(stderr, /rejected the credential/);
+  });
+}
+
+test("a HackerOne message that holds the credential is not printed", async () => {
+  const basic = Buffer.from("ravn-collector-token:h1_fake_token").toString("base64");
+  for (const secret of ["h1_fake_token", basic]) {
+    const { stdout, stderr } = await collect({
+      h1: { respond: () => ({ status: 400, body: { errors: [{ detail: `bad: ${secret}` }] } }) },
+    });
+    assert.match(stderr, /HackerOne said: \(message withheld/);
+    assert.ok(!(stdout + stderr).includes(secret));
+  }
+});
+
+test("a report answer with no list in it is a failure, never zero reports", async () => {
+  const { code, stderr } = await collect({
+    h1: { respond: ({ path }) => (path.endsWith("/reports") ? { body: {} } : null) },
+  });
+  assert.notEqual(code, 0);
+  assert.match(stderr, /no list in the response/);
+});
+
+test("failed earnings: HackerOne's reason is in the log, and only the status is signed", async () => {
+  const { code, stdout, fragment } = await collect({
+    metadata: { share_bounty_totals: true },
+    h1: {
+      respond: ({ path }) =>
+        path.endsWith("/earnings") ? { status: 403, body: { errors: [{ detail: "No payments scope" }] } } : null,
+    },
+  });
+  assert.equal(code, 0);
+  assert.match(stdout, /earnings → 403: No payments scope/);
+  assert.ok(fragment.warnings.some((w) => /could not be read: GET \/hackers\/payments\/earnings → 403$/.test(w)));
+  assert.ok(!JSON.stringify(fragment).includes("No payments scope"));
 });
 
 test("a wrong credential says WHY, and says the RIGHT why", async () => {
@@ -259,9 +328,11 @@ test("resolveH1Config will not be talked into a truthy string", () => {
 });
 
 test("identityFrom returns null rather than a partial answer", () => {
-  assert.equal(identityFrom([]), null);
-  assert.equal(identityFrom([{ relationships: {} }]), null);
-  assert.equal(identityFrom([{ relationships: { reporter: { data: { id: 1 } } } }]), null);
+  assert.equal(identityFrom(null), null);
+  assert.equal(identityFrom({ data: [] }), null);
+  assert.equal(identityFrom({ data: { id: "1" } }), null);
+  assert.equal(identityFrom({ data: { attributes: { username: "ave.rez" } } }), null);
+  assert.equal(identityFrom({ data: { id: "", attributes: { username: "ave.rez" } } }), null);
 });
 
 test("observationsFrom is pure — same input, same output", () => {

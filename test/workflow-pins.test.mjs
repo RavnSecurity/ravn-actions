@@ -40,3 +40,7 @@ test("RAVN_READONLY_TOKEN is required, and nothing stands in for it", () => {
   assert.match(text, /^\s+RAVN_TOKEN: \$\{\{ secrets\.RAVN_READONLY_TOKEN \}\}$/m);
   assert.ok(!/github\.(token|actor)|secrets\.GITHUB_TOKEN/.test(text));
 });
+
+test("the workflow never sets where the collectors read from", () => {
+  assert.ok(!/RAVN_(H1|GITHUB)_API|GITHUB_ENV/.test(lines.join("\n")));
+});

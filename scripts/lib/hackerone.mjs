@@ -43,16 +43,18 @@
  * to look like a weighting belongs over there instead.
  */
 
+import { ApiError, printable } from "./api-error.mjs";
+
 /**
- * ❗Overridable so the suite can point at a loopback mock. There is no other way
- * to test this: the alternative is a live HackerOne account with a shaped report
- * history, which nobody else on the team could reproduce and which would make
- * the test fail for reasons that have nothing to do with the code.
+ * Overridable so the suite can point at a loopback mock: the alternative is a
+ * live HackerOne account with a shaped report history, which nobody else on the
+ * team could reproduce.
  *
- * The override is read from the environment of the runner, which is the
- * reporter's own — so it cannot be used to redirect a real collection anywhere
- * Ravn would then trust, because Ravn trusts the signed COLLECTOR SHA, not the
- * host it talked to.
+ * ❗The override is NOT harmless. Whatever answers here is what gets signed, and
+ * the collector SHA says nothing about which host that was. What protects a real
+ * run is that nothing sets it: `collect-profile.yml` doesn't and has no input
+ * for it, a caller's `env:` does not reach a reusable workflow, and the job runs
+ * on a GitHub-hosted runner. Never wire it to an input, a secret or a config key.
  */
 const API = process.env.RAVN_H1_API || "https://api.hackerone.com/v1";
 
@@ -120,11 +122,10 @@ export function resolveH1Config(metadata) {
   return { cfg, unknown };
 }
 
-export class HackerOneError extends Error {
-  constructor(message, status) {
-    super(message);
+export class HackerOneError extends ApiError {
+  constructor(message, options) {
+    super(message, options);
     this.name = "HackerOneError";
-    this.status = status;
   }
 }
 
@@ -148,26 +149,53 @@ export async function getPage(fetchImpl, auth, path, params = {}) {
   const url = new URL(`${API}${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
 
-  const res = await fetchImpl(url.toString(), {
-    headers: { authorization: auth, accept: "application/json" },
-  });
+  // The credential, in every form it could be echoed back in.
+  const encoded = auth.replace(/^Basic /, "");
+  const secrets = [encoded, Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":")];
 
-  if (res.status === 401) {
-    throw new HackerOneError(
+  let res;
+  try {
+    res = await fetchImpl(url.toString(), {
+      headers: { authorization: auth, accept: "application/json" },
+    });
+  } catch (err) {
+    throw new HackerOneError(`GET ${path} → no response from HackerOne. Try again later.`, {
+      detail: printable(err.cause?.message ?? err.message, secrets),
+    });
+  }
+  const body = await res.json().catch(() => null);
+  const { status } = res;
+
+  if (!res.ok) {
+    const said = [body?.errors ?? []]
+      .flat()
+      .map((e) => [e?.detail, e?.title].find((t) => typeof t === "string" && t))
+      .filter(Boolean)
+      .join("; ");
+    throw new HackerOneError(failureMessage(path, status), {
+      status,
+      detail: printable(said, secrets),
+      rateLimited: status === 429,
+    });
+  }
+  if (body === null) throw new HackerOneError(`GET ${path} → ${status}, not JSON`, { status });
+  return body;
+}
+
+function failureMessage(path, status) {
+  if (status === 401) {
+    return (
       "HackerOne rejected the credential (401). On the HACKER API the Basic-auth username is " +
-        "your HackerOne USERNAME — the handle you log in with — paired with an API token from " +
-        "hackerone.com/settings/api_token/edit. (The token's NAME is the username on HackerOne's " +
-        "customer/program API, which is a different API from this one.)",
-      401,
+      "your HackerOne USERNAME — the handle you log in with — paired with an API token from " +
+      "hackerone.com/settings/api_token/edit. (The token's NAME is the username on HackerOne's " +
+      "customer/program API, which is a different API from this one.)"
     );
   }
-  if (res.status === 429) {
-    throw new HackerOneError("HackerOne rate-limited this run (429). Try again shortly.", 429);
+  if (status === 429) return "HackerOne rate-limited this run (429). Try again shortly.";
+  if (status >= 500) {
+    return `GET ${path} → ${status}. HackerOne is having trouble; your credential is not the problem. Try again later.`;
   }
-  if (!res.ok) {
-    throw new HackerOneError(`GET ${path} → ${res.status}`, res.status);
-  }
-  return res.json();
+  return `GET ${path} → ${status}`;
 }
 
 /**
@@ -186,7 +214,9 @@ export async function getAll(fetchImpl, auth, path, { pageSize = 100, maxPages =
       "page[number]": page,
       "page[size]": pageSize,
     });
-    const data = Array.isArray(body?.data) ? body.data : [];
+    // ❗Not `?? []`: an answer with no list in it would be signed as zero reports.
+    if (!Array.isArray(body?.data)) throw new HackerOneError(`GET ${path} → no list in the response`);
+    const { data } = body;
     items.push(...data);
     if (data.length < pageSize) return { items, truncated };
     if (page === maxPages) truncated = true;
@@ -195,28 +225,21 @@ export async function getAll(fetchImpl, auth, path, { pageSize = 100, maxPages =
 }
 
 /**
- * Who the API says is calling.
+ * Who the API says is calling: the account in a `GET /hackers/me` response,
+ * which HackerOne documents as "your own profile".
  *
- * ❗Read from the `reporter` relationship on the caller's OWN reports. There is
- * no documented `/hackers/me` on the hacker API (checked against
- * api.hackerone.com/hacker-resources), and `/hackers/me/reports` returns only
- * the authenticated user's reports — so the reporter on any of them IS the
- * authenticated user.
+ * ❗Never read from the reports. They can name somebody else, and HackerOne does
+ * not say whether a report you only collaborated on is listed among yours.
  *
- * ❗Returns null rather than guessing. A hacker with no reports cannot be
- * identified this way, and the honest response is to refuse the collection: the
- * alternative is trusting a self-declared handle, which is the exact thing this
- * whole design refuses to do.
+ * ❗Returns null rather than guessing, and the caller then refuses the run. The
+ * alternative is trusting a self-declared handle.
  */
-export function identityFrom(reports) {
-  for (const r of reports) {
-    const rep = r?.relationships?.reporter?.data;
-    const username = rep?.attributes?.username;
-    if (typeof username === "string" && username.trim() && rep?.id != null) {
-      return { username: username.trim(), id: String(rep.id) };
-    }
-  }
-  return null;
+export function identityFrom(me) {
+  const id = me?.data?.id;
+  const username = me?.data?.attributes?.username;
+  if (typeof username !== "string" || !username.trim()) return null;
+  if ((typeof id !== "string" && typeof id !== "number") || String(id).trim() === "") return null;
+  return { username: username.trim(), id: String(id).trim() };
 }
 
 const iso = (v) => {
