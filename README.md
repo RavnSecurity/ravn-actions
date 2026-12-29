@@ -357,9 +357,13 @@ jobs:
 - **`H1_PROGRAM_API_NAME` is the API token's name**, not a username. That's the opposite of
   `H1_API_IDENTIFIER` above, because this is HackerOne's program API.
 - **All or nothing.** If HackerOne stops answering partway, there's no file. A rate limit, a
-  server error or a dropped connection is tried four times first.
-- **The log shows counts only**: no handle, report id or title. HackerOne's own error message is
-  printed with names, ids and links taken out, and withheld if it holds the token.
+  server error or a dropped connection is tried four times first. The list is read twice, and the
+  run stops if a report filed before it started appeared or went in between.
+- **A decision is a report that's closed now.** One that was reopened stays in the file with no
+  decision, and the log says how many there were.
+- **The log shows counts only**: no handle, report id or title. HackerOne's own error message, and
+  the name of a program the token can't read, are printed only in a private repository. A message
+  that holds the token is never printed.
 - **The signature is public Sigstore's**, made with a pinned `cosign`, so it works in a private
   repository on any plan. The repository's name, the run and the file's hash go in a permanent
   public log. Nothing from inside the file does.

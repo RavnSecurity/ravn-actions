@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { programReader, safeWords } from "../scripts/lib/h1-program.mjs";
+import { programReader } from "../scripts/lib/h1-program.mjs";
 import { exportText, LIMITS, sizesOf, tooBig } from "../scripts/lib/program-export.mjs";
 import { REPO, run, scratch } from "./helpers.mjs";
 import { startH1Program, startRavn } from "./mocks.mjs";
@@ -141,6 +141,7 @@ test("the values are HackerOne's own, and only a closed report is a decision", a
       state: x.attributes.state,
     })),
   );
+  assert.ok(!/closed date but/.test(r.out));
   const closed = CAPTURED.filter((x) => x.attributes.closed_at);
   assert.equal(closed.length, 1);
   assert.deepEqual(facts.decision, [
@@ -179,7 +180,7 @@ test("pages are followed by their links, and a repeated report is kept once, as 
   assert.deepEqual(r.file.facts.report.map((x) => x.id), all.map((x) => x.id));
   assert.equal(r.file.facts.report[2].state, "duplicate");
   const listing = r.calls.filter((c) => c.path === "/v1/reports");
-  assert.equal(listing.length, 2);
+  assert.deepEqual(listing.map((c) => c.page), [1, 2, 1, 2], "read once, then checked once");
   for (const c of listing) {
     assert.equal(c.url.searchParams.get("filter[program][]"), "kestrel");
     assert.equal(c.url.searchParams.get("page[size]"), "100");
@@ -220,19 +221,26 @@ const failing = (reply) => ({
 });
 const now = { "retry-after": "0" };
 const FAILURES = [
-  { status: 401, body: { errors: [{ title: "Unauthorized" }] }, says: [/refused the token \(HTTP 401\)/, /said: Unauthorized/, /H1_PROGRAM_API_NAME is the API token's name/] },
-  { status: 403, body: { errors: [{ status: 403, detail: "Not in this group" }] }, says: [/refused access \(HTTP 403\)/, /said: Not in this group/, /Usually missing: read access/] },
-  { status: 404, body: { errors: [{ title: "Not Found" }] }, says: [/found nothing \(HTTP 404\)/, /said: Not Found/, /no such program/] },
-  { status: 429, body: "Slow down", says: [/rate-limiting this run \(HTTP 429\)/, /said: Slow down/, /Tried 4 times/, /Wait a while/] },
-  { status: 503, body: "<html><title>Service Unavailable</title><p>x</p></html>", says: [/server error \(HTTP 503\)/, /said: Service Unavailable/, /Tried 4 times/, /token isn't the problem/] },
+  { status: 401, body: { errors: [{ title: "Unauthorized" }] }, words: "Unauthorized", says: [/refused the token \(HTTP 401\)/, /H1_PROGRAM_API_NAME is the API token's name/] },
+  { status: 403, body: { errors: [{ status: 403, detail: "Not in this group" }] }, words: "Not in this group", says: [/refused access \(HTTP 403\)/, /Usually missing: read access/] },
+  { status: 404, body: { errors: [{ title: "Not Found" }] }, words: "Not Found", says: [/found nothing \(HTTP 404\)/, /no such program/] },
+  { status: 429, body: "Slow down", words: "Slow down", says: [/rate-limiting this run \(HTTP 429\)/, /Tried 4 times/, /Wait a while/] },
+  { status: 503, body: "<html><title>Service Unavailable</title><p>x</p></html>", words: "Service Unavailable", says: [/server error \(HTTP 503\)/, /Tried 4 times/, /token isn't the problem/] },
 ];
 const summaries = new Set();
+const LEFT_OUT = /own message was left out, because this log may be public/;
 
 for (const f of FAILURES) {
   test(`HackerOne answers ${f.status} partway: its own message, and no file`, async () => {
-    const r = await runExport({ h1: failing(() => ({ status: f.status, body: f.body, headers: now })) });
-    assertNothingKept(r);
-    for (const says of f.says) assert.match(r.out, says);
+    const h1 = failing(() => ({ status: f.status, body: f.body, headers: now }));
+    const [r, shown] = await Promise.all([runExport({ h1 }), runExport({ h1, env: { RAVN_REPO_VISIBILITY: "private" } })]);
+    for (const run of [r, shown]) {
+      assertNothingKept(run);
+      for (const says of f.says) assert.match(run.out, says);
+    }
+    assert.ok(shown.out.includes(`HackerOne said: ${f.words}\n`), shown.out);
+    assert.ok(!r.out.includes(f.words), r.out);
+    assert.match(r.out, LEFT_OUT);
     assert.match(r.out, /while listing reports, page 2/);
     assert.match(r.out, /It had read 3 report\(s\)\. None were kept/);
     assert.match(r.out, /no file was kept/);
@@ -284,6 +292,7 @@ test("a stumble that clears up costs nothing, and Retry-After is followed up to 
 
 test("a refusal isn't tried again", async () => {
   const r = await readAll(failing(() => ({ status: 403, body: {} })));
+  assert.ok(!/message|said/.test(r.said), "there was no message to mention");
   assert.deepEqual(r.waits, []);
   assert.equal(r.calls.filter((c) => c.page === 2).length, 1);
 });
@@ -301,8 +310,9 @@ test("an answer we can't read stops the run", async () => {
     [bad((x) => delete x.attributes.state), /no usable id, state or date/],
     [bad((x) => { x.attributes.created_at = null; x.attributes.submitted_at = null; }), /no usable id, state or date/],
     [bad((x) => { x.attributes.closed_at = "soon"; }), /no usable id, state or date/],
-    [bad((x) => { x.relationships.program.data.id = "999"; }), /isn't marked as this program's/],
-    [bad((x) => delete x.relationships.program), /isn't marked as this program's/],
+    [() => ({ body: { data: rows().slice(3) } }), /didn't say whether there are more pages/],
+    [() => ({ body: { data: rows().slice(3), links: null } }), /didn't say whether there are more pages/],
+    [() => ({ body: { data: rows().slice(3), links: [] } }), /didn't say whether there are more pages/],
   ];
   for (const [reply, says] of cases) {
     const r = await readAll(failing(reply));
@@ -324,27 +334,131 @@ test("the token never follows a link off HackerOne's API, and a loop ends", asyn
   assert.match((await readAll(failing(link((c) => c.url.href)))).said, /repeats an earlier page/);
 });
 
-test("HackerOne's words lose names, ids and links, and are withheld whole if they hold the token", () => {
-  const known = { secrets: [TOKEN], names: new Set(["marrow", "tern-hollow"]), ids: new Set(["120"]) };
-  const cleaned = [
-    ["Report 120 by Marrow.", "Report [number] by [name]."],
-    ["no access for tern-hollow, @someone_else", "no access for [name], @[name]"],
-    ["see https://hackerone.com/reports/77 or 2841190", "see https://hackerone.com/[…] or [number]"],
-    ["by %6Darrow", "by [name]"],
-    ["The parameter 'size' is invalid.", "The parameter 'size' is invalid."],
-  ];
-  for (const [said, shown] of cleaned) assert.equal(safeWords(said, known), shown);
-  for (const said of [`bad ${TOKEN}`, `bad ${TOKEN.replace("-", "%2D")}`]) {
-    assert.match(safeWords(said, known), /^\(message withheld/);
+test("HackerOne's own words are shown only in a private log, whatever they hold", async () => {
+  // None of these is in anything the run has read.
+  const unseen = ["bram-otter closed it", "Placeholder: a title nobody has read", "report 77 is locked"];
+  for (const detail of unseen) {
+    const h1 = failing(() => ({ status: 403, body: { errors: [{ detail }] } }));
+    for (const visibility of ["public", "internal", ""]) {
+      const r = await runExport({ h1, env: { RAVN_REPO_VISIBILITY: visibility } });
+      assertNothingKept(r);
+      assert.ok(!r.out.includes(detail), r.out);
+      assert.match(r.out, /refused access \(HTTP 403\) while listing reports, page 2/);
+      assert.match(r.out, /Usually missing: read access/);
+      assert.match(r.out, LEFT_OUT);
+    }
+    const r = await runExport({ h1, env: { RAVN_REPO_VISIBILITY: "private" } });
+    assert.ok(r.out.includes(`HackerOne said: ${detail}`), r.out);
   }
 });
 
-test("a message naming a reporter, a report or the token is cleaned in the run log", async () => {
-  const [row] = rows();
-  const name = row.relationships.reporter.data.attributes.username;
-  for (const detail of [`${name} filed ${row.id} in kestrel`, `token ${TOKEN} refused`]) {
-    assertNothingKept(await runExport({ h1: failing(() => ({ status: 403, body: { errors: [{ detail }] } })) }));
+test("a message holding the token is withheld in a private log too", async () => {
+  for (const echoed of [TOKEN, TOKEN.replaceAll("-", "%2D")]) {
+    const h1 = failing(() => ({ status: 403, body: { errors: [{ detail: `token ${echoed} refused` }] } }));
+    const r = await runExport({ h1, env: { RAVN_REPO_VISIBILITY: "private" } });
+    assertNothingKept(r);
+    assert.ok(!r.out.includes(echoed));
+    assert.match(r.out, /HackerOne said: \(message withheld/);
   }
+});
+
+// ── A listing that isn't whole.
+
+/** A listing whose second reading differs: `second` answers any page of it. */
+const changing = (first, second) => {
+  let started = 0;
+  return {
+    pages: [first],
+    respond: (c) => (c.path === "/v1/reports" && c.page === 1 && ++started > 1 ? { body: { data: second, links: {} } } : null),
+  };
+};
+
+test("a report that leaves mid-run hides another, and the second reading stops it", async () => {
+  // Page 1 is read, its first report leaves, and page 2 starts one row late.
+  const all = rows();
+  const left = all.slice(1);
+  let page1 = 0;
+  const r = await runExport({
+    h1: {
+      respond: (c) => {
+        if (c.path !== "/v1/reports") return null;
+        const from = c.page === 1 && page1++ === 0 ? all : left;
+        const next = new URL(c.url);
+        next.searchParams.set("page[number]", "2");
+        return { body: { data: c.page === 1 ? from.slice(0, 3) : from.slice(3), links: c.page === 1 ? { next: next.href } : {} } };
+      },
+    },
+  });
+  assertNothingKept(r);
+  assert.match(r.out, /reports changed while they were being read/);
+  assert.match(r.out, /1 report\(s\) had appeared and 1 had gone/);
+});
+
+test("one appearing or going between the readings stops it; one filed since the start doesn't", async () => {
+  const all = rows();
+  assert.match((await readAll(changing(all.slice(1), all))).said, /1 report\(s\) had appeared and 0 had gone/);
+  assert.match((await readAll(changing(all, all.slice(1)))).said, /0 report\(s\) had appeared and 1 had gone/);
+
+  const late = structuredClone(all[0]);
+  late.id = "2999999";
+  late.attributes.created_at = new Date(Date.now() + 60_000).toISOString();
+  assert.equal((await readAll(changing(all, [late, ...all]))).reports?.length, 7);
+  assert.equal((await readAll(changing([late, ...all], all))).reports?.length, 8);
+});
+
+test("a page that has a next link but nothing new ends the run", async () => {
+  const again = (data) => (c) => {
+    const next = new URL(c.url);
+    next.searchParams.set("page[number]", String(c.page + 1));
+    return { body: { data, links: { next: next.href } } };
+  };
+  for (const data of [[], rows().slice(0, 3)]) {
+    const r = await readAll(failing(again(data)));
+    assert.match(r.said, /go on without anything new, while listing reports, page 2/);
+    assert.equal(r.calls.filter((c) => c.path === "/v1/reports").length, 2);
+  }
+});
+
+test("a report marked with another program says what kind of difference it is, with no id", async () => {
+  const cases = [
+    [(p) => { p.data.id = "98765"; }, /ids differ: the program lookup gave a number, and the report has a number\. The handles are the same\. The record types are the same/],
+    [(p) => { p.data.id = "Z2lkOi8v"; p.data.type = "team"; }, /gave a number, and the report has text\. The handles are the same\. The record types are different/],
+    [(p) => { p.data.id = "98765"; p.data.attributes.handle = "osprey"; }, /The handles are different/],
+    [(p) => { p.data.id = "98765"; delete p.data.attributes; }, /gives no handle/],
+    [(p) => delete p.data.id, /program has no id\. The handles are the same/],
+    [(p) => delete p.data, /names no program at all/],
+  ];
+  for (const [change, says] of cases) {
+    const [row] = rows();
+    change(row.relationships.program);
+    const r = await readAll({ pages: [[row]] });
+    assert.match(r.said, /isn't marked as this program's/);
+    assert.match(r.said, says);
+    assertQuiet(r.said);
+    for (const s of ["98765", "Z2lkOi8v", "osprey"]) assert.ok(!r.said.includes(s));
+  }
+});
+
+test("a closed date on a report that's open again is no decision, and the log counts them", async () => {
+  const at = "2026-01-02T00:00:00.000Z";
+  const cases = [
+    // state, main_state, decided
+    ["triaged", "open", false],
+    ["triaged", "closed", false],
+    ["triaged", undefined, false],
+    ["resolved", "open", false],
+    ["something-new", undefined, false],
+    ["something-new", "closed", true],
+    ["resolved", undefined, true],
+  ];
+  const page = rows();
+  cases.forEach(([state, main_state], i) => Object.assign(page[i].attributes, { state, main_state, closed_at: at }));
+  const r = await runExport({ h1: { pages: [page] } });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.file.facts.report.length, 7);
+  assert.deepEqual(r.file.facts.decision.map((d) => d.report_id), page.filter((_, i) => cases[i][2]).map((x) => x.id));
+  assert.match(r.out, /5 report\(s\) have a closed date but aren't closed/);
+  assertQuiet(r.out);
 });
 
 // ── The job.
@@ -368,7 +482,7 @@ test("a job this workflow can't run stops before HackerOne is asked anything", a
   }
   const notJson = await runExport({ body: "kestrel, but not JSON" });
   assertNothingKept(notJson);
-  assert.match(notJson.out, /isn't JSON/);
+  assert.match(notJson.out, /Ravn answered HTTP 200 with a body that is not JSON/);
 });
 
 test("Ravn's refusal is printed with its code, sentence and link", async () => {

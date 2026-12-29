@@ -65,7 +65,7 @@ export async function mintOidcToken() {
 }
 
 /**
- * POST /attestations/config, and Ravn's answer: `{ body, text }`, where `body` is
+ * POST /attestations/config, and Ravn's answer: `{ status, body, text }`, where `body` is
  * null if it wasn't JSON. A refusal, a redirect or no answer ends the run here.
  *
  * `headers` are extra request headers. `guidance` and `portal` are the words and the
@@ -125,5 +125,5 @@ export async function postConfig(baseUrl, token, { headers = {}, guidance, porta
     );
   }
 
-  return { body, text };
+  return { status: res.status, body, text };
 }

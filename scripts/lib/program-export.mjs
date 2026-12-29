@@ -77,8 +77,21 @@ const reportRow = (r, titles) => ({
   ...(titles ? { title: r.title } : {}),
 });
 
-/** ❗Only a closed report was decided. Being triaged is not a decision. */
-const decisionRow = (r) => (r.closedAt ? { report_id: r.id, state: r.state, decided_at: r.closedAt } : null);
+const OPEN_STATES = new Set(["new", "pending-program-review", "triaged", "needs-more-info", "retesting", "pre-submission"]);
+const CLOSED_STATES = new Set(["resolved", "informative", "duplicate", "not-applicable", "spam"]);
+
+/**
+ * Whether a report was decided: it has a closed date, and it's closed now.
+ *
+ * ❗The date alone isn't enough, because a reopened report can keep it. `main_state` is
+ * HackerOne's own open or closed. Without it, only a state we know to be closed counts.
+ */
+export const isDecided = (r) =>
+  Boolean(r.closedAt) &&
+  !OPEN_STATES.has(r.state) &&
+  (r.mainState ? r.mainState === "closed" : CLOSED_STATES.has(r.state));
+
+const decisionRow = (r) => (isDecided(r) ? { report_id: r.id, state: r.state, decided_at: r.closedAt } : null);
 
 /** What one report adds to the file, at least. */
 export const rowBytes = (r, titles) =>

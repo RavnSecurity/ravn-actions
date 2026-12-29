@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { REPO, run, scratch } from "./helpers.mjs";
@@ -253,6 +253,17 @@ test("no attestation refusal ever prints the reason Ravn sent", async () => {
 test("other refusals still print Ravn's message", async () => {
   const { r } = await refuse({ code: "invalid-token", message: "audience mismatch" }, 401);
   assert.match(r.stderr, /audience mismatch/);
+});
+
+test("a 200 that isn't JSON says so, with the status and what came back", async () => {
+  const ravn = await startRavn({ respond: () => ({ status: 200, body: "<html>hello</html>" }) });
+  const cwd = scratch();
+  const r = await run("fetch-config.mjs", { cwd, env: envFor(ravn) });
+  await ravn.close();
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /::error::Ravn returned HTTP 200 with a body that is not JSON:/);
+  assert.match(r.out, /<html>hello<\/html>/);
+  assert.ok(!existsSync(join(cwd, "ravn-collection-config.json")));
 });
 
 test("a missing required secret fails in preflight, naming the secret", async () => {

@@ -7,16 +7,17 @@
  *
  * What the API does, measured rather than read off its docs:
  *   - `filter[program][]` is required, and `page[size]` stops at 100.
- *   - The next page is a whole URL in `links.next`. The last page has none.
+ *   - The next page is a whole URL in `links.next`. The last page has an empty `links`.
  *   - It gives no total, and no rate-limit headers: a 429 is the only signal.
- *   - Newest first. A report arriving mid-run pushes the rest down, so a row can
- *     come back twice.
+ *   - Newest first, in numbered pages. A report arriving mid-run pushes the rest
+ *     down, so a row can come back twice. One leaving pulls them up, so the next page
+ *     skips a row. The second is why the listing is read again at the end.
  *
  * ❗All or nothing. Everything here either returns the whole answer or throws a
  * `ProgramReadError`. A short list is never returned as if it were complete.
  */
 
-import { CREDENTIAL_WITHHELD, printable, urlDecoded } from "./api-error.mjs";
+import { printable } from "./api-error.mjs";
 
 /**
  * Overridable so the tests can use a loopback mock. ❗The workflow never sets it,
@@ -38,31 +39,6 @@ export class ProgramReadError extends Error {
     this.name = "ProgramReadError";
     this.lines = lines.filter(Boolean);
   }
-}
-
-/**
- * HackerOne's own words, made safe for a log that may be public, or null.
- *
- * A credential anywhere in them withholds the lot (`printable`). Names we have
- * read, anything addressed like a report, and any long number are replaced.
- *
- * ❗The credential check runs first, on the text as it came. Replacing first could
- * break a token into a piece the check no longer recognises.
- */
-export function safeWords(text, { secrets = [], names = new Set(), ids = new Set() } = {}) {
-  const checked = printable(text, secrets);
-  if (checked === null || checked === CREDENTIAL_WITHHELD) return checked;
-  const hidden = (word) => {
-    if (ids.has(word)) return "[number]";
-    return names.has(word.toLowerCase()) ? "[name]" : word;
-  };
-  const cleaned = urlDecoded(urlDecoded(text))
-    .replace(/hackerone\.com\/[^\s"'<>]*/gi, "hackerone.com/[…]")
-    .replace(/@[\w.-]+/g, "@[name]")
-    .replace(/[\w.-]*\w/g, hidden)
-    .replace(/[\w-]+/g, hidden)
-    .replace(/\d{4,}/g, "[number]");
-  return printable(cleaned, secrets);
 }
 
 /** The message in an error body: HackerOne's `errors`, a proxy's page title, or plain text. */
@@ -125,11 +101,32 @@ const idOf = (v) => (typeof v === "string" || typeof v === "number" ? String(v).
 const isDate = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v));
 
 /**
+ * How the program on a report differs from the one we looked up, or null if it doesn't.
+ * ❗Says what kind of difference it is. Never the ids or the handles.
+ */
+function programDifference(program, onReport) {
+  const id = idOf(onReport?.id);
+  if (id === program.id) return null;
+  if (!onReport) return "The report names no program at all.";
+  const handle = text(onReport.attributes?.handle);
+  const same = handle?.toLowerCase() === program.handle.toLowerCase();
+  const kind = (v) => (/^\d+$/.test(v) ? "a number" : "text");
+  return [
+    id
+      ? `The ids differ: the program lookup gave ${kind(program.id)}, and the report has ${kind(id)}.`
+      : "The report's program has no id.",
+    handle === null ? "The report gives no handle for it." : `The handles are ${same ? "the same" : "different"}.`,
+    `The record types are ${onReport.type === program.type ? "the same" : "different"}.`,
+  ].join(" ");
+}
+
+/**
  * @param {object} options
  * @param {string} options.name The API token's name.
  * @param {string} options.token
  * @param {string} options.handle The program the job names.
  * @param {string} options.called How to refer to that program in a message.
+ * @param {boolean} [options.privateLog] Whether HackerOne's own message may be shown.
  * @param {(line: string) => void} [options.log] ❗Given counts only.
  */
 export function programReader({
@@ -137,19 +134,31 @@ export function programReader({
   token,
   handle,
   called,
+  privateLog = false,
   log = () => {},
   base = API,
   fetchImpl = fetch,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
   const basic = Buffer.from(`${name}:${token}`).toString("base64");
-  const seen = { secrets: [token, basic], names: new Set([handle.toLowerCase()]), ids: new Set() };
+  const secrets = [token, basic];
+
+  /**
+   * What HackerOne said, as a line for the log. ❗Its message is somebody else's text and
+   * can name a person or a report we haven't read, so no check of ours can clear it for
+   * a public log. In a private one it's shown as it came, unless it holds the token.
+   */
+  const said = (body) => {
+    const words = printable(wordsIn(body), secrets);
+    if (words === null) return null;
+    return privateLog ? `HackerOne said: ${words}` : "HackerOne's own message was left out, because this log may be public.";
+  };
 
   /** One GET, tried again on a 429, a server error or no answer. `at` says where we are. */
   async function get(url, at) {
-    const failed = (what, status, said, tries) =>
+    const failed = (what, status, words, tries) =>
       new ProgramReadError(`${what} while ${at.step}, page ${at.page}.`, [
-        said && `HackerOne said: ${said}`,
+        words,
         tries > 1 && `Tried ${tries} times.`,
         at.soFar,
         advice(status),
@@ -174,7 +183,7 @@ export function programReader({
         const why =
           err.name === "TimeoutError"
             ? `no answer in ${TIMEOUT_MS / 1000} seconds`
-            : printable(err.cause?.message || err.message, seen.secrets);
+            : printable(err.cause?.message || err.message, secrets);
         throw failed(`The connection to HackerOne failed (${why})`, 0, null, tries);
       }
 
@@ -190,7 +199,7 @@ export function programReader({
         continue;
       }
       const what = WHAT[res.status] ?? (res.status >= 500 ? "HackerOne had a server error" : "HackerOne refused the request");
-      throw failed(`${what} (HTTP ${res.status})`, res.status, safeWords(wordsIn(body), seen), tries);
+      throw failed(`${what} (HTTP ${res.status})`, res.status, said(body), tries);
     }
   }
 
@@ -201,7 +210,14 @@ export function programReader({
    * a link we have already followed would never end.
    */
   function nextUrl(body, visited, at) {
-    const next = body?.links?.next;
+    // ❗Not the same as an empty `links`. An answer cut short must not end the listing.
+    if (typeof body.links !== "object" || body.links === null || Array.isArray(body.links)) {
+      throw new ProgramReadError(`HackerOne didn't say whether there are more pages, while ${at.step}, page ${at.page}.`, [
+        at.soFar,
+        advice(-1),
+      ]);
+    }
+    const { next } = body.links;
     if (next === undefined || next === null || next === "") return null;
     let url = null;
     try {
@@ -227,6 +243,7 @@ export function programReader({
     const query = new URLSearchParams([...params, ["page[size]", String(PAGE_SIZE)]]);
     let url = new URL(`${base}${path}?${query}`).href;
     const visited = new Set();
+    const ids = new Set();
     for (let page = 1; url; page++) {
       visited.add(url);
       const at = { step, page, soFar: progress() };
@@ -237,7 +254,38 @@ export function programReader({
       }
       if (onRows(body.data, at) === false) return;
       url = nextUrl(body, visited, at);
+      const before = ids.size;
+      for (const row of body.data) ids.add(idOf(row?.id));
+      if (url && ids.size === before) {
+        throw new ProgramReadError(`HackerOne's pages go on without anything new, while ${step}, page ${page}.`, [at.soFar, advice(-1)]);
+      }
     }
+  }
+
+  /** One row of the report listing, or a stop. */
+  function readRow(row, program, at, progress) {
+    const stop = (why, ...more) =>
+      new ProgramReadError(`${why}, while ${at.step}, page ${at.page}.`, [...more, progress(), advice(-1)]);
+    const id = idOf(row?.id);
+    const a = row?.attributes ?? {};
+    const user = row?.relationships?.reporter?.data;
+    const filedAt = a.created_at || a.submitted_at;
+    const closedAt = a.closed_at ?? null;
+
+    if (!id || !text(a.state) || !isDate(filedAt) || (closedAt !== null && !isDate(closedAt))) {
+      throw stop("HackerOne listed a report with no usable id, state or date");
+    }
+    const differs = programDifference(program, row.relationships?.program?.data);
+    if (differs) throw stop("HackerOne listed a report that isn't marked as this program's", differs);
+    return {
+      id,
+      reporter: idOf(user?.id) ? { id: idOf(user.id), handle: text(user.attributes?.username) } : null,
+      filedAt,
+      state: a.state,
+      mainState: text(a.main_state),
+      closedAt,
+      title: text(a.title),
+    };
   }
 
   return {
@@ -246,7 +294,7 @@ export function programReader({
       let found = null;
       await walk("/me/programs", [], "looking up the program", () => null, (rows) => {
         const row = rows.find((r) => text(r?.attributes?.handle)?.toLowerCase() === handle.toLowerCase());
-        if (row && idOf(row.id)) found = { id: idOf(row.id), handle: row.attributes.handle };
+        if (row && idOf(row.id)) found = { id: idOf(row.id), handle: row.attributes.handle, type: row.type };
         return found === null;
       });
       if (!found) {
@@ -264,42 +312,40 @@ export function programReader({
      * ❗A row we can't read stops the run. Left out, it would be missing from a
      * signed file that says nothing about it.
      */
-    async reports(program, { onReport = () => {} } = {}) {
+    async reports(program, { onReport = () => {}, startedAt = Date.now() } = {}) {
+      const path = ["/reports", [["filter[program][]", program.handle]]];
       const reports = new Map();
       const progress = () => `It had read ${reports.size} report(s). None were kept.`;
-      await walk("/reports", [["filter[program][]", program.handle]], "listing reports", progress, (rows, at) => {
+      await walk(...path, "listing reports", progress, (rows, at) => {
         for (const row of rows) {
-          const id = idOf(row?.id);
-          const a = row?.attributes ?? {};
-          const user = row?.relationships?.reporter?.data;
-          const filedAt = a.created_at || a.submitted_at;
-          const closedAt = a.closed_at ?? null;
-
-          if (id) seen.ids.add(id);
-          if (text(user?.attributes?.username)) seen.names.add(user.attributes.username.toLowerCase());
-          const stop = (why) =>
-            new ProgramReadError(`${why}, while ${at.step}, page ${at.page}.`, [progress(), advice(-1)]);
-
-          if (!id || !text(a.state) || !isDate(filedAt) || (closedAt !== null && !isDate(closedAt))) {
-            throw stop("HackerOne listed a report with no usable id, state or date");
-          }
-          if (idOf(row.relationships?.program?.data?.id) !== program.id) {
-            throw stop("HackerOne listed a report that isn't marked as this program's");
-          }
-          const report = {
-            id,
-            reporter: idOf(user?.id) ? { id: idOf(user.id), handle: text(user.attributes?.username) } : null,
-            filedAt,
-            state: a.state,
-            closedAt,
-            title: text(a.title),
-          };
-          if (!reports.has(id)) onReport(report, reports.size + 1);
+          const report = readRow(row, program, at, progress);
+          if (!reports.has(report.id)) onReport(report, reports.size + 1);
           // The later copy of a repeated row is the newer reading.
-          reports.set(id, report);
+          reports.set(report.id, report);
         }
         log(`Page ${at.page}: ${reports.size} report(s) so far.`);
       });
+
+      // Again, for what a report leaving mid-run would have hidden. Reports filed since
+      // the start are left out of it: this export may have them or not.
+      log("Reading the list again, to check that nothing was missed.");
+      const old = (r) => Date.parse(r.filedAt) < startedAt;
+      const again = new Map();
+      await walk(...path, "checking the list", progress, (rows, at) => {
+        for (const row of rows) {
+          const report = readRow(row, program, at, progress);
+          again.set(report.id, report);
+        }
+      });
+      const appeared = [...again.values()].filter((r) => old(r) && !reports.has(r.id)).length;
+      const gone = [...reports.values()].filter((r) => old(r) && !again.has(r.id)).length;
+      if (appeared || gone) {
+        throw new ProgramReadError("The program's reports changed while they were being read.", [
+          `On a second look, ${appeared} report(s) had appeared and ${gone} had gone, all filed before this run started.`,
+          progress(),
+          "Run it again. If it keeps happening, pick a quieter time.",
+        ]);
+      }
       return [...reports.values()];
     },
   };

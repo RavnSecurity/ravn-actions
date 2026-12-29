@@ -40,6 +40,8 @@ on:
 jobs:
   export:
     runs-on: ubuntu-latest
+    # The largest export that fits takes well under an hour. This ends one that never would.
+    timeout-minutes: 120
     # ❗No `attestations: write`. GitHub keeps attestations for a private repository on
     # some plans only, so the signature travels in the file and nowhere else.
     permissions:

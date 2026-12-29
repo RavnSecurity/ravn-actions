@@ -44,11 +44,9 @@ export class ApiError extends Error {
 /** GitHub tokens of any kind, on top of the exact secrets the caller passes in. */
 const TOKEN_SHAPED = /\b(?:gh[a-z]_[A-Za-z0-9_]+|github_pat_\w+)/;
 const MAX_DETAIL = 300;
-/** What `printable` returns in place of a message that holds a credential. */
-export const CREDENTIAL_WITHHELD = "(message withheld: it contains a credential)";
 
 /** Undo one round of URL encoding. Unlike `decodeURIComponent`, never throws. */
-export const urlDecoded = (s) =>
+const urlDecoded = (s) =>
   s.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
 
 /**
@@ -66,7 +64,7 @@ export function printable(text, secrets = []) {
   const once = urlDecoded(text);
   const forms = [text, line, once, urlDecoded(once)];
   if (forms.some((f) => TOKEN_SHAPED.test(f) || secrets.some((s) => s && f.includes(s)))) {
-    return CREDENTIAL_WITHHELD;
+    return "(message withheld: it contains a credential)";
   }
   return line.length > MAX_DETAIL ? `${line.slice(0, MAX_DETAIL)}…` : line;
 }

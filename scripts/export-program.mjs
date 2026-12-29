@@ -6,9 +6,9 @@
  * checks the secrets, reads the program, and writes `program-export.json` for the
  * next step to sign.
  *
- * ❗The log gets counts only. It may be public, so no reporter's handle and no
- * report id is ever printed, and the program is named only in a private
- * repository, and only when the token can't read it.
+ * ❗The log gets counts only. It may be public, so we never print a reporter's handle
+ * or a report id. In a private repository alone, a failure also names the program and
+ * shows HackerOne's own message.
  *
  * ❗All or nothing. The file is written once, at the end. Any failure before that
  * leaves none.
@@ -29,6 +29,7 @@ import {
   EXPORT_REFUSALS,
   exportText,
   FILE,
+  isDecided,
   isJobId,
   jobProblems,
   LIMITS,
@@ -49,13 +50,13 @@ async function fetchJob(jobId) {
   } catch (e) {
     stop([e.message]);
   }
-  const { body } = await postConfig(baseUrl, await mintOidcToken(), {
+  const { status, body } = await postConfig(baseUrl, await mintOidcToken(), {
     headers: { "Ravn-Job": jobId },
     guidance: EXPORT_REFUSALS,
     portal: "https://apps.ravnsecurity.io",
   });
   // ❗Said without quoting the answer, which names the program.
-  if (!body) stop(["Ravn answered with something that isn't JSON."]);
+  if (!body) stop([`Ravn answered HTTP ${status} with a body that is not JSON.`]);
   const problems = jobProblems(body, jobId);
   if (problems.length) stop(problems);
   return body;
@@ -92,6 +93,7 @@ async function main() {
       visibility === "private"
         ? `the program "${handle}"`
         : `the program job ${job.id} asks for (it's named on the import's page in Ravn, not here, because this log ${visibility === "public" ? "is" : "may be"} public)`,
+    privateLog: visibility === "private",
     log: console.log,
   });
 
@@ -114,9 +116,13 @@ async function main() {
   if (over) stop(over);
 
   writeFileSync(FILE, text);
-  const decided = reports.filter((r) => r.closedAt).length;
+  const decided = reports.filter(isDecided).length;
+  const reopened = reports.filter((r) => r.closedAt).length - decided;
   console.log("");
   console.log(`Exported ${reports.length} report(s) and ${decided} decision(s).`);
+  if (reopened) {
+    console.log(`${reopened} report(s) have a closed date but aren't closed. They're in the file, with no decision.`);
+  }
   console.log(`${FILE}: ${mib(sizes.fileBytes)} of ${mib(LIMITS.fileBytes)}, sha256 ${createHash("sha256").update(text).digest("hex")}`);
 }
 

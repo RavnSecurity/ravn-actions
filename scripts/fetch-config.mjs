@@ -44,8 +44,8 @@ import { die, mintOidcToken, postConfig } from "./lib/ravn-config.mjs";
 const OUT = process.env.RAVN_COLLECTION_CONFIG || "ravn-collection-config.json";
 
 async function fetchConfig(baseUrl, token) {
-  const { body, text } = await postConfig(baseUrl, token);
-  if (!body) die(`Ravn returned HTTP ${res.status} with a body that is not JSON:\n${text.slice(0, 500)}`);
+  const { status, body, text } = await postConfig(baseUrl, token);
+  if (!body) die(`Ravn returned HTTP ${status} with a body that is not JSON:\n${text.slice(0, 500)}`);
 
   const errs = validateResponse(body);
   if (errs.length) {
