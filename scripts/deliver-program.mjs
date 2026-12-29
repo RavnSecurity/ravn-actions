@@ -25,24 +25,28 @@ const TIMEOUT_MS = 120_000;
 
 const isDate = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
-function stop(lines, { status, lost } = {}) {
-  const message = [
-    ...lines,
+/** `lines` are for the log, and `report` for Ravn. */
+function stop(lines, { status, lost, report = lines } = {}) {
+  const text = (said) => [
+    ...said,
     lost && "Ravn may have the file all the same. The import's page in Ravn shows whether it does.",
   ]
     .filter(Boolean)
     .join("\n");
-  noteFailure({ status, message });
-  die(`${message}\n\nThe delivery failed, and no file was kept on this run. Running it again is safe.`);
+  noteFailure({ status, log: text(lines), report: text(report) });
+  die(`${text(lines)}\n\nThe delivery failed, and no file was kept on this run. Running it again is safe.`);
 }
 
-/** Ravn's own sentence, with its `reason` when there is one. Null if the log can't have it. */
-function sentence({ message, reason }) {
-  const said = [message, reason && `Reason: ${reason}.`].filter((s) => typeof s === "string").join(" ").replace(/\s+/g, " ").trim();
-  if (process.env.RAVN_REPO_VISIBILITY !== "private" && namesARow(said, JSON.parse(readFileSync(FILE, "utf8")))) {
-    return "Ravn's message was left out, because it names a report or a reporter and this log may be public.";
+/**
+ * Ravn's own sentence, with its `reason` when there is one: `full` for the report, and
+ * `log` for a log that may be public, which can't have one that names a row.
+ */
+function sentences({ message, reason }) {
+  const full = [message, reason && `Reason: ${reason}.`].filter((s) => typeof s === "string").join(" ").replace(/\s+/g, " ").trim();
+  if (process.env.RAVN_REPO_VISIBILITY !== "private" && namesARow(full, JSON.parse(readFileSync(FILE, "utf8")))) {
+    return { full, log: "Ravn's message was left out, because it names a report or a reporter and this log may be public." };
   }
-  return said || null;
+  return { full, log: full };
 }
 
 async function main() {
@@ -75,22 +79,21 @@ async function main() {
   if (status === 0) stop([sent.why, ...tried], { lost });
   if (status === 200) stop(["Ravn answered HTTP 200 without a receipt this version can read."], { status, lost: true });
   if (!body?.code) stop([`Ravn answered HTTP ${status} without saying why.`, ...tried], { status, lost });
-  stop(
-    [
-      describeRefusal({
-        what: "the file",
-        status,
-        code: body.code,
-        message: sentence(body),
-        link: body.help,
-        support: body.support,
-        guidance: EXPORT_REFUSALS,
-        portal: "https://apps.ravnsecurity.io",
-      }),
-      ...tried,
-    ],
-    { status, lost },
-  );
+  const refusal = (message) => [
+    describeRefusal({
+      what: "the file",
+      status,
+      code: body.code,
+      message,
+      link: body.help,
+      support: body.support,
+      guidance: EXPORT_REFUSALS,
+      portal: "https://apps.ravnsecurity.io",
+    }),
+    ...tried,
+  ];
+  const { log, full } = sentences(body);
+  stop(refusal(log), { status, lost, report: refusal(full) });
 }
 
 // ❗A stack, not the message: an unexpected error could quote the file.

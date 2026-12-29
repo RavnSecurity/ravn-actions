@@ -8,7 +8,8 @@
  *
  * ❗The log gets counts only. It may be public, so we never print a reporter's handle
  * or a report id. In a private repository alone, a failure also names the program and
- * shows HackerOne's own message.
+ * shows HackerOne's own message. The report to Ravn always does, because only the job's
+ * owner reads it.
  *
  * ❗All or nothing. The file is written once, at the end. Any failure before that
  * leaves none.
@@ -43,8 +44,9 @@ import {
 } from "./lib/program-export.mjs";
 import { die, mintOidcToken, postConfig } from "./lib/ravn-config.mjs";
 
-function stop(lines, { status } = {}) {
-  noteFailure({ status, message: lines.join("\n") });
+/** `lines` are for the log. `report` is for Ravn, when it can say more than the log. */
+function stop(lines, { status, report } = {}) {
+  noteFailure({ status, log: lines.join("\n"), report });
   die([...lines, "", "Nothing was exported, and no file was kept."].join("\n"));
 }
 

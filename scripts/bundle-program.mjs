@@ -16,7 +16,7 @@ import { die } from "./lib/ravn-config.mjs";
 
 function stop(...lines) {
   rmSync(FILE, { force: true });
-  noteFailure({ message: lines.join("\n") });
+  noteFailure({ log: lines.join("\n") });
   die([...lines, "", "No file was kept."].join("\n"));
 }
 

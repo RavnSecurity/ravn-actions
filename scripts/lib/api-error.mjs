@@ -44,6 +44,8 @@ export class ApiError extends Error {
 /** GitHub tokens of any kind, on top of the exact secrets the caller passes in. */
 const TOKEN_SHAPED = /\b(?:gh[a-z]_[A-Za-z0-9_]+|github_pat_\w+)/;
 const MAX_DETAIL = 300;
+/** What stands in for a message that holds a credential. */
+export const WITHHELD = "(message withheld: it contains a credential)";
 
 /** Undo one round of URL encoding. Unlike `decodeURIComponent`, never throws. */
 const urlDecoded = (s) =>
@@ -55,7 +57,7 @@ const urlDecoded = (s) =>
  * ❗Withheld whole if it holds a credential, rather than edited around it. The
  * check runs before the cut to length, so a cut token cannot slip past.
  */
-export function printable(text, secrets = []) {
+export function printable(text, secrets = [], max = MAX_DETAIL) {
   if (typeof text !== "string") return null;
   // One line, and no `##[`: the runner reads both as places a command can start.
   const line = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").replaceAll("##[", "## [").trim();
@@ -64,9 +66,9 @@ export function printable(text, secrets = []) {
   const once = urlDecoded(text);
   const forms = [text, line, once, urlDecoded(once)];
   if (forms.some((f) => TOKEN_SHAPED.test(f) || secrets.some((s) => s && f.includes(s)))) {
-    return "(message withheld: it contains a credential)";
+    return WITHHELD;
   }
-  return line.length > MAX_DETAIL ? `${line.slice(0, MAX_DETAIL)}…` : line;
+  return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
 /** An error for the run log: what failed, then what was said about it, if that can be shown. */

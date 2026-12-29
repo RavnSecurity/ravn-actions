@@ -378,9 +378,10 @@ jobs:
   most, each with a new token, waiting as long as Ravn asks up to five minutes. Any other answer
   is final, and the log shows Ravn's code, message and link.
 - **A run that stops tells Ravn why**, whichever the delivery: the step, the status and the reason,
-  so the import's page doesn't wait for it. It says what the log says, so HackerOne's own words are
-  in it only from a private repository, and a token never is. If it can't get through, that's a
-  warning, and the run's own error stands.
+  so the import's page doesn't wait for it. Only the import's owner can read it, so it has
+  HackerOne's own words, and Ravn's, from a public repository too. The log then says that the full
+  reason is on that page. A token is never sent. If the report can't get through, that's a warning,
+  and the run's own error stands.
 - The limits are 6 MiB for the file and 8 MiB with its signature.
 
 ## Verifying a bundle

@@ -5,7 +5,9 @@
  * ❗Always exits 0. The run has already failed for a reason of its own, and a report that
  * doesn't get through is a warning under it, never the error.
  *
- * ❗Says what the run log says and no more: `lib/failure-note.mjs`.
+ * ❗Only the job's owner reads it, so it holds the source's own words, and Ravn's, even
+ * when the log had to leave them out. Never a token. This step's own log says only that
+ * there's more to read, and only once Ravn has it.
  *
  * Usage: node scripts/report-failure.mjs
  *   RAVN_STEPS                     GitHub's `steps` context, as JSON
@@ -14,9 +16,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { printable } from "./lib/api-error.mjs";
+import { printable, WITHHELD } from "./lib/api-error.mjs";
 import { resolveBaseUrl } from "./lib/base-url.mjs";
-import { readFailure } from "./lib/failure-note.mjs";
+import { takeFailure } from "./lib/failure-note.mjs";
 import { codeOf, sendToRavn } from "./lib/ravn-send.mjs";
 
 /** The steps that can stop an export after its job was fetched, by id, in order. */
@@ -46,7 +48,7 @@ function signingSaid() {
 const JWT = /\beyJ[\w-]+\.[\w-]+/;
 /** ❗The runner masks a token in the log, but not in a file we read back. */
 const holdsToken = (text) =>
-  JWT.test(text) || printable(text, [process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN])?.startsWith("(message withheld");
+  JWT.test(text) || printable(text, [process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN])=== WITHHELD;
 
 function failure() {
   const steps = JSON.parse(process.env.RAVN_STEPS);
@@ -56,7 +58,7 @@ function failure() {
 
   const id = Object.keys(STEPS).find((s) => ["failure", "cancelled"].includes(outcome(s)));
   const step = id && { step: STEPS[id] };
-  const note = readFailure();
+  const note = takeFailure();
   if (note) return { ...step, ...note };
   if (!id || outcome(id) === "cancelled") {
     return { ...step, message: "The run was cancelled, or it reached its time limit, before the export finished." };
@@ -67,9 +69,13 @@ function failure() {
 }
 
 async function main() {
-  const report = failure();
-  if (!report) return console.log("The file was handed over before the run stopped, so there's no failure to report.");
-  if (holdsToken(report.message)) report.message = "The reason was left out, because it holds a credential.";
+  const found = failure();
+  if (!found) return console.log("The file was handed over before the run stopped, so there's no failure to report.");
+  let { saysMore = false, ...report } = found;
+  if (holdsToken(report.message)) {
+    report.message = "The reason was left out, because it holds a credential.";
+    saysMore = false;
+  }
   // Ravn's own limit. Cut here too, so a long one still fits in the request.
   report.message = report.message.slice(0, 2000).toWellFormed();
 
@@ -80,7 +86,9 @@ async function main() {
     timeoutMs: TIMEOUT_MS,
     maxWaitMs: MAX_WAIT_MS,
   });
-  if (sent.status === 200) return console.log("Ravn was told why this run stopped.");
+  if (sent.status === 200) {
+    return console.log(`Ravn was told why this run stopped.${saysMore ? " The full reason is on the import's page in Ravn." : ""}`);
+  }
   warn(sent.why ?? `It answered HTTP ${sent.status}${codeOf(sent.body)}.`);
 }
 

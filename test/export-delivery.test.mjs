@@ -162,16 +162,17 @@ const bash = (script, { cwd, env }) =>
     child.on("close", (code) => done({ code, out }));
   });
 
-/** No token, reporter, report id or title in the log, or in anything sent as a failure report. */
+/** No token, reporter, report id or title in the log, and no token in a failure report. */
 function assertQuiet(r) {
   const rows = CAPTURED.flatMap((x) => {
     const { id, attributes } = x.relationships.reporter.data;
     return [x.id, x.attributes.title, id, attributes.username, attributes.name];
   });
-  for (const text of [r.log, ...r.reports.map((x) => x.text)]) {
-    for (const s of [...rows, ...r.tokens]) assert.ok(!text.includes(s), `"${s}" is in:\n${text}`);
-  }
+  for (const s of [...rows, ...r.tokens]) assert.ok(!r.log.includes(s), `"${s}" is in:\n${r.log}`);
+  for (const { text } of r.reports) for (const s of r.tokens) assert.ok(!text.includes(s), `"${s}" is in:\n${text}`);
 }
+
+const FULL_REASON = "The full reason is on the import's page in Ravn.";
 
 /** A DIRECT run that failed: nothing left anywhere, and Ravn told once. */
 function assertFailedDirect(r) {
@@ -247,6 +248,7 @@ for (const [status, code, over] of FINAL) {
       assert.ok(text.includes(`https://docs.example/refusals#${code}`));
       if (over) assert.ok(text.includes(`Reason: ${over.reason}.`));
     }
+    assert.ok(!r.log.includes(FULL_REASON), "the log has it all already");
     assert.match(r.log, /^::error::Ravn refused the file/m);
     assert.match(r.log, /no file was kept on this run/);
     assert.deepEqual([r.reports[0].body.step, r.reports[0].body.status], ["Send the file to Ravn", String(status)]);
@@ -270,14 +272,18 @@ test("DIRECT: any other answer is a failure too, and isn't sent again", async ()
   });
 });
 
-test("DIRECT: a refusal that names a row is left out of a log that may be public", async () => {
+test("DIRECT: a refusal that names a row is in the report, and not in a log that may be public", async () => {
   const messages = [`Report ${CAPTURED[1].id} has no state.`, `Two rows are by @${HANDLE}.`];
   for (const message of messages) {
     const deliver = () => [refusal(422, "bad-row", { message })];
     const [r, shown] = await Promise.all([runJob({ ravn: { deliver: deliver() } }), runJob({ visibility: "private", ravn: { deliver: deliver() } })]);
     assertFailedDirect(r);
     assert.match(r.log, /bad-row \(HTTP 422\)\n\s+Ravn's message was left out/);
+    assert.ok(!r.log.includes(message));
+    assert.ok(r.reports[0].body.message.includes(message));
+    assert.ok(r.log.includes(FULL_REASON));
     assert.ok(shown.log.includes(message));
+    assert.ok(!shown.log.includes(FULL_REASON));
     assert.ok(shown.reports[0].body.message.includes(message));
     assert.deepEqual([shown.artifacts, shown.left], [[], []]);
   }
@@ -328,7 +334,7 @@ const H1_WORDS = `${HANDLE} can't be shown to this token`;
 const h1Refuses = { respond: (c) => (c.path === "/v1/reports" ? { status: 403, body: { errors: [{ detail: H1_WORDS }] } } : null) };
 
 for (const delivery of ["DIRECT", "LOOK_FIRST"]) {
-  test(`${delivery}: a HackerOne failure is reported with its status, and its words only from a private repository`, async () => {
+  test(`${delivery}: a HackerOne failure is reported with its status and its words, which a public log leaves out`, async () => {
     const [r, shown] = await Promise.all([runJob({ delivery, h1: h1Refuses }), runJob({ delivery, h1: h1Refuses, visibility: "private" })]);
     for (const x of [r, shown]) {
       assert.equal(x.state, "failure");
@@ -336,8 +342,9 @@ for (const delivery of ["DIRECT", "LOOK_FIRST"]) {
       const { step, status, message } = x.reports[0].body;
       assert.deepEqual([x.reports.length, step, status], [1, "Export the program", "403"]);
       assert.match(message, /^HackerOne refused access \(HTTP 403\) while listing reports, page 1/);
-      assert.ok(x.log.includes(message), "the report says what the log says");
-      assert.equal(message.includes(H1_WORDS), x === shown);
+      assert.ok(message.includes(`HackerOne said: ${H1_WORDS}`), message);
+      assert.equal(x.log.includes(H1_WORDS), x === shown);
+      assert.equal(x.log.includes(FULL_REASON), x === r);
       assert.ok(!message.includes(H1_TOKEN));
       assert.match(x.log, /Ravn was told why this run stopped/);
     }
@@ -386,11 +393,35 @@ for (const delivery of ["DIRECT", "LOOK_FIRST"]) {
       assert.equal(r.did["(Tell Ravn why the run stopped)"], "success");
       assert.match(r.log, /^::error::HackerOne refused access/m);
       assert.equal(r.log.match(/^::error::/gm).length, 1);
+      assert.ok(!r.log.includes(FULL_REASON), "it isn't there");
       assert.match(r.log, /::warning::Ravn couldn't be told that this run stopped\. It answered HTTP (404 \(no-binding\)|500)\./);
       assertQuiet(r);
     }
   });
 }
+
+test("a HackerOne message holding the token is in neither the log nor the report", async () => {
+  const h1 = { respond: () => ({ status: 403, body: { errors: [{ detail: `${HANDLE}: token ${H1_TOKEN} refused` }] } }) };
+  const r = await runJob({ h1 });
+  assertFailedDirect(r);
+  assert.match(r.reports[0].body.message, /HackerOne said: \(message withheld/);
+  assert.ok(!r.log.includes(FULL_REASON));
+});
+
+test("a program the token can't read is named in the report, and not in a public log", async () => {
+  const r = await runJob({ h1: { programs: [] } });
+  assertFailedDirect(r);
+  assert.match(r.reports[0].body.message, /^This token can't read the program "kestrel"\./);
+  assert.ok(!r.log.includes("kestrel"));
+  assert.ok(r.log.includes(FULL_REASON));
+});
+
+test("a long HackerOne message still leaves room for what to try", async () => {
+  const h1 = { respond: () => ({ status: 403, body: { errors: [{ detail: "x".repeat(5000) }] } }) };
+  const { message } = (await runJob({ h1 })).reports[0].body;
+  assert.ok(message.includes("x".repeat(1200)) && message.length <= 2000);
+  assert.match(message, /Usually missing: read access/);
+});
 
 test("a report is sent again when the connection drops", async () => {
   const r = await runJob({ h1: h1Refuses, ravn: { failure: ["drop"] } });

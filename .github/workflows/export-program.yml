@@ -283,8 +283,9 @@ jobs:
         shell: bash
         run: rm -f program-export.json ravn-program-bundle.json "${RUNNER_TEMP}/signature.json"
 
-      # For both deliveries: the import's page in Ravn is waiting for this run. It says what
-      # the log says. If it can't get through, that's a warning, and the run's own error stands.
+      # For both deliveries: the import's page in Ravn is waiting for this run. Only
+      # the job's owner reads the report, so it has the source's own words even when this log
+      # can't. If it can't get through, that's a warning, and the run's own error stands.
       - name: Tell Ravn why the run stopped
         if: ${{ (failure() || cancelled()) && steps.export.outputs.fetched == 'true' }}
         timeout-minutes: 4
