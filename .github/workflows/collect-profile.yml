@@ -284,6 +284,9 @@ jobs:
         env:
           H1_API_IDENTIFIER: ${{ secrets.H1_API_IDENTIFIER }}
           H1_API_TOKEN: ${{ secrets.H1_API_TOKEN }}
+          # Who can read this log, which decides whether an API's own error
+          # message is printed. ❗From GitHub's event, never from an input.
+          RAVN_REPO_VISIBILITY: ${{ github.event.repository.visibility }}
         run: |
           set -euo pipefail
           config="${RAVN_COLLECTION_CONFIG:-ravn-collection-config.json}"
@@ -299,6 +302,8 @@ jobs:
           # The reporter's PAT and nothing else: the digest's subject is the
           # account this token belongs to.
           RAVN_TOKEN: ${{ secrets.RAVN_READONLY_TOKEN }}
+          # As in the HackerOne step above.
+          RAVN_REPO_VISIBILITY: ${{ github.event.repository.visibility }}
         run: |
           node .ravn-actions/scripts/collect.mjs
           echo "digest-path=profile-digest.json" >> "$GITHUB_OUTPUT"

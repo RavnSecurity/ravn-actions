@@ -4,18 +4,20 @@
  */
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { REPO, run, scratch } from "./helpers.mjs";
 import { startGitHub } from "./mocks.mjs";
 
 const JOB = { id: "0f0e5c1a-3b0d-4c55-a0de-32a1f0c0e114", expiresAt: "2026-12-31T00:00:00.000Z" };
 const LAST_YEAR = new Date().getUTCFullYear() - 1;
-/** What GitHub says. It belongs in the run log and nowhere else. */
+/** What GitHub says. It belongs in a private repository's run log and nowhere else. */
 const SAID = "the hidden-org organization refused this";
 
-async function collect(respond, metadata = {}) {
+async function collect(respond, metadata = {}, visibility = "private") {
   const config = {
     version: 1,
     type: "profile",
@@ -29,6 +31,7 @@ async function collect(respond, metadata = {}) {
     env: {
       RAVN_TOKEN: "ghp_fake_readonly",
       RAVN_GITHUB_API: mock.origin,
+      RAVN_REPO_VISIBILITY: visibility,
       RAVN_NOTABILITY_PATH: join(REPO, "notability/notable-projects.txt"),
     },
   });
@@ -113,4 +116,37 @@ test("nothing failed: every fact is there and nothing is unavailable", async () 
   assert.equal(of("github.contribution_year").length, 3);
   assert.equal(of("github.org").length, 1);
   assert.equal(of("github.upstream_contribution")[0].payload.commits, 33);
+});
+
+for (const visibility of ["public", ""]) {
+  test(`visibility "${visibility}": no failed lookup prints GitHub's message anywhere`, async () => {
+    for (const answer of Object.values(FAILURES)) {
+      const { r, text, summary } = await collect(
+        (c) => (c.path === "/user" ? null : answer),
+        { share_private_repo_count: true },
+        visibility,
+      );
+      assert.ok(!(r.out + text + summary).includes("hidden-org"), r.out);
+      assert.match(r.stdout, /::warning::contribution totals for \d+ not recorded/);
+      assert.match(r.stdout, /held back because .*curl .* -d '\{"query":"query\(\$login/);
+      assert.ok(!text.includes("held back") && !summary.includes("held back"));
+    }
+  });
+}
+
+test("the command it prints is the call that failed: run in a shell, it gets the message", async () => {
+  const mock = await startGitHub({
+    respond: (c) => (isTotals(c) ? { status: 403, body: { message: `${SAID} ${c.variables.login}` } } : null),
+  });
+  const cwd = scratch();
+  const config = { version: 1, type: "profile", collectors: [{ provider: "github", metadata: { lookback_years: 1 } }] };
+  writeFileSync(join(cwd, "ravn-collection-config.json"), JSON.stringify({ job: JOB, config }));
+  const r = await run("collect.mjs", { cwd, env: { RAVN_TOKEN: "ghp_fake_readonly", RAVN_GITHUB_API: mock.origin } });
+  const command = r.stdout.match(/run this locally: (curl .*)/)?.[1];
+  assert.ok(command, r.out);
+  const { stdout } = await promisify(execFile)("bash", ["-c", command], {
+    env: { PATH: process.env.PATH, RAVN_READONLY_TOKEN: "ghp_fake_readonly" },
+  });
+  await mock.close();
+  assert.equal(JSON.parse(stdout).message, `${SAID} reporter`);
 });

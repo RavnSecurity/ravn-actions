@@ -43,7 +43,7 @@
  * to look like a weighting belongs over there instead.
  */
 
-import { ApiError, printable } from "./api-error.mjs";
+import { ApiError, shellQuote } from "./api-error.mjs";
 
 /**
  * Overridable so the suite can point at a loopback mock: the alternative is a
@@ -160,7 +160,8 @@ export async function getPage(fetchImpl, auth, path, params = {}) {
     });
   } catch (err) {
     throw new HackerOneError(`GET ${path} → no response from HackerOne. Try again later.`, {
-      detail: printable(err.cause?.message ?? err.message, secrets),
+      cause: err.cause?.message ?? err.message,
+      secrets,
     });
   }
   const body = await res.json().catch(() => null);
@@ -174,7 +175,10 @@ export async function getPage(fetchImpl, auth, path, params = {}) {
       .join("; ");
     throw new HackerOneError(failureMessage(path, status), {
       status,
-      detail: printable(said, secrets),
+      said,
+      secrets,
+      // ❗The variables' names, never their values.
+      command: `curl -sS -u "$H1_API_IDENTIFIER:$H1_API_TOKEN" -H 'Accept: application/json' ${shellQuote(url)}`,
       rateLimited: status === 429,
     });
   }
@@ -190,6 +194,9 @@ function failureMessage(path, status) {
       "hackerone.com/settings/api_token/edit. (The token's NAME is the username on HackerOne's " +
       "customer/program API, which is a different API from this one.)"
     );
+  }
+  if (status === 403) {
+    return `GET ${path} → 403. HackerOne knows this credential but refused the call: check what the token is allowed to do.`;
   }
   if (status === 429) return "HackerOne rate-limited this run (429). Try again shortly.";
   if (status >= 500) {
@@ -228,7 +235,7 @@ export async function getAll(fetchImpl, auth, path, { pageSize = 100, maxPages =
  * Who the API says is calling: the account in a `GET /hackers/me` response,
  * which HackerOne documents as "your own profile".
  *
- * ❗Never read from the reports. They can name somebody else, and HackerOne does
+ * ❗Never taken from the reports. They can name somebody else, and HackerOne does
  * not say whether a report you only collaborated on is listed among yours.
  *
  * ❗Returns null rather than guessing, and the caller then refuses the run. The
@@ -240,6 +247,24 @@ export function identityFrom(me) {
   if (typeof username !== "string" || !username.trim()) return null;
   if ((typeof id !== "string" && typeof id !== "number") || String(id).trim() === "") return null;
   return { username: username.trim(), id: String(id).trim() };
+}
+
+/**
+ * An id the reports give for this username that is not the profile's, or null.
+ *
+ * ❗Both are HackerOne `user` objects, but its docs don't say their ids are the
+ * same number, and earlier collector versions signed the one on the reports. Two
+ * ids for one username would make one person two accounts.
+ */
+export function conflictingId(identity, reports) {
+  const name = identity.username.toLowerCase();
+  for (const r of reports) {
+    const rep = r?.relationships?.reporter?.data;
+    const username = rep?.attributes?.username;
+    if (typeof username !== "string" || username.trim().toLowerCase() !== name) continue;
+    if (rep.id != null && String(rep.id).trim() !== identity.id) return String(rep.id).trim();
+  }
+  return null;
 }
 
 const iso = (v) => {

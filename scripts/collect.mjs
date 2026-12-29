@@ -48,7 +48,7 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { ApiError, forLog, printable } from "./lib/api-error.mjs";
+import { ApiError, forLog, shellQuote } from "./lib/api-error.mjs";
 import { collectorFor } from "./lib/collection.mjs";
 import { resolveConfig } from "./lib/config.mjs";
 import { isNotable, loadNotabilitySet } from "./lib/notability.mjs";
@@ -97,29 +97,39 @@ const headers = {
   "X-GitHub-Api-Version": "2022-11-28",
 };
 
+/** The same call as a command to run by hand. ❗It names the token's variable, never its value. */
+function localCommand(path, { body } = {}) {
+  const data = body ? ` -d ${shellQuote(body)}` : "";
+  return `curl -sS -H "Authorization: Bearer $RAVN_READONLY_TOKEN"${data} ${shellQuote(`${API}${path}`)}`;
+}
+
 /** One GitHub call: the parsed body, or an ApiError carrying GitHub's own message. */
 async function call(what, path, init = {}) {
+  const secrets = [TOKEN];
+  const command = localCommand(path, init);
   let res;
   try {
     res = await fetch(`${API}${path}`, { ...init, headers });
   } catch (err) {
     throw new ApiError(`${what} -> no response`, {
-      detail: printable(err.cause?.message ?? err.message, [TOKEN]),
+      cause: err.cause?.message ?? err.message,
+      secrets,
     });
   }
   const body = await res.json().catch(() => null);
   if (!res.ok) {
-    const detail = printable(body?.message, [TOKEN]);
     throw new ApiError(`${what} -> ${res.status}`, {
       status: res.status,
-      detail,
+      said: body?.message,
+      secrets,
+      command,
       // GitHub answers a rate limit with 403 as well as 429.
       rateLimited:
         res.status === 429 ||
         (res.status === 403 &&
           (res.headers.get("x-ratelimit-remaining") === "0" ||
             res.headers.has("retry-after") ||
-            /rate limit/i.test(detail ?? ""))),
+            /rate limit/i.test(body?.message ?? ""))),
     });
   }
   if (body === null) throw new ApiError(`${what} -> ${res.status}, not JSON`, { status: res.status });
@@ -130,13 +140,20 @@ const rest = (path) => call(`GET ${path}`, path);
 
 /** `what` names the query in an error: every GraphQL call has the same path. */
 async function graphql(what, query, variables = {}) {
-  const body = await call(what, "/graphql", {
+  const init = {
     method: "POST",
-    body: JSON.stringify({ query, variables }),
-  });
+    body: JSON.stringify({ query: query.replace(/\s+/g, " "), variables }),
+  };
+  const body = await call(what, "/graphql", init);
   if (body.errors) {
-    const said = [body.errors].flat().map((e) => e?.message).filter(Boolean).join("; ");
-    throw new ApiError(`${what} -> GraphQL error`, { status: 200, detail: printable(said, [TOKEN]) });
+    const errors = [body.errors].flat();
+    throw new ApiError(`${what} -> GraphQL error`, {
+      status: 200,
+      said: errors.map((e) => e?.message).filter(Boolean).join("; "),
+      secrets: [TOKEN],
+      command: localCommand("/graphql", init),
+      rateLimited: errors.some((e) => e?.type === "RATE_LIMITED"),
+    });
   }
   return body.data;
 }
@@ -163,7 +180,7 @@ async function contributionYear(what, login, year, fields) {
 const PERSONAL_TOKEN = /^(github_pat_|ghp_)/;
 const NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
 
-/** What to do about a failed `/user`. Only some failures are about the token. */
+/** What to do about a failed GitHub call. Only some failures are about the token. */
 function tokenAdvice(err) {
   if (err.rateLimited) {
     return "GitHub is rate-limiting this token. The token itself is fine: wait, then re-run. Limits reset within the hour.";
@@ -210,6 +227,7 @@ async function tokenAccount() {
     );
     if (err.detail) console.error(`  GitHub said: ${err.detail}`);
     console.error(`  ${tokenAdvice(err)}`);
+    if (err.held) console.error(`  ${err.held}`);
     process.exit(1);
   }
   if (!user?.login || !user?.id) {
@@ -289,13 +307,20 @@ async function main() {
   const observe = (type, subject, payload) =>
     digest.observations.push({ type, subject: String(subject ?? ""), payload });
 
+  /** A failure in the run log: GitHub's own reason if it can be shown, and what to do. */
+  const logFailure = (what, err) => {
+    console.log(`::warning::${what} (${forLog(err)})`);
+    console.log(`  ${tokenAdvice(err)}`);
+    if (err.held) console.log(`  ${err.held}`);
+  };
+
   /**
-   * Leave facts out because a call failed, and say so: with GitHub's own message
-   * in the run log, and without it in the digest and the summary. ❗A failure
-   * never becomes a zero, an empty list or a silent gap.
+   * Leave facts out because a call failed, and say so in the run log, the digest
+   * and the summary. ❗A failure never becomes a zero, an empty list or a silent
+   * gap, and only the log ever carries GitHub's own message.
    */
   const leaveOut = (observations, what, err, subject) => {
-    console.log(`::warning::${what} (${forLog(err)})`);
+    logFailure(what, err);
     warnings.push(`${what} (${err.message})`);
     digest.unavailable.push({
       observations,
@@ -451,7 +476,7 @@ async function main() {
         repoStats.private_count = await privateRepoCount();
       } catch (err) {
         // Unknown, said as unknown: never a 0 the token simply could not see.
-        console.log(`::warning::private repo count unavailable (${forLog(err)})`);
+        logFailure("private repo count unavailable", err);
         warnings.push(`private repo count unavailable (${err.message})`);
         repoStats.private_count = null;
       }

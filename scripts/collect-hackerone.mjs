@@ -37,6 +37,7 @@ import { writeFileSync } from "node:fs";
 import {
   HackerOneError,
   authHeader,
+  conflictingId,
   earningsObservation,
   getAll,
   getPage,
@@ -120,9 +121,18 @@ try {
   }
 } catch (err) {
   if (err instanceof HackerOneError) {
-    die(err.message, ...(err.detail ? [`HackerOne said: ${err.detail}`] : []));
+    die(err.message, ...[err.detail && `HackerOne said: ${err.detail}`, err.held].filter(Boolean));
   }
   throw err;
+}
+
+const otherId = conflictingId(identity, reports);
+if (otherId !== null) {
+  die(
+    `HackerOne gives two ids for ${identity.username}: ${identity.id} on the profile, ${otherId} on a report.`,
+    "The collector can't tell which one is the account, so nothing was signed.",
+    "This is not something you can fix: please report it, with both ids.",
+  );
 }
 
 console.log(`Fetched ${reports.length} report(s) from the HackerOne hacker API.`);
@@ -150,6 +160,7 @@ if (cfg.share_bounty_totals) {
     else warnings.push("bounty totals were requested, but the API returned no earnings");
   } catch (err) {
     console.log(`Bounty totals could not be read: ${forLog(err)}`);
+    if (err.held) console.log(err.held);
     warnings.push(
       `bounty totals were requested but could not be read: ${
         err instanceof HackerOneError ? err.message : String(err)

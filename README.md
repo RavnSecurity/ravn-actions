@@ -185,9 +185,11 @@ log, `warnings`, `unavailable` and `profile-summary.md`:
 | contribution totals for a year | no `github.contribution_year` for that year |
 | organization lookup | no `github.org` |
 
-❗The API's own error message is printed in the **run log only**, and withheld there if it holds a
-credential. The digest and summary carry the call and its status: the message can name things the
-digest leaves out.
+❗**An API's own error message is printed only in a private repository's run log**, and withheld
+there too if it holds a credential. A public repository's log is public, and the message can name
+things that aren't. So a public run, or one whose visibility GitHub doesn't state, prints the
+status, what to do about it, and the command that shows the full message locally. The digest and
+summary only ever carry the call and its status.
 
 ### HackerOne: what you have FOUND
 
@@ -240,7 +242,7 @@ you typed, it proves nothing about who you are — so the collector asks
 own-profile endpoint. It doesn't use the `reporter` on your reports: HackerOne doesn't say whether
 a report you only collaborated on is listed too, and that one would name somebody else. If the
 profile names no account, the collector **refuses** rather than falling back to a handle you
-typed.
+typed. It also refuses if a report gives your username a different id from your profile's.
 
 What is collected, all of it opt-out-able and two of them opt-in only:
 

@@ -180,11 +180,16 @@ const USER_FAILURES = [
 ];
 for (const [name, answer, says, never] of USER_FAILURES) {
   test(`/user ${name}: GitHub's reason is shown, and the advice fits it`, async () => {
-    const { r } = await collect({ respond: ({ path }) => (path === "/user" ? answer : null) });
-    assert.equal(r.code, 1);
-    assert.ok(r.stderr.includes(`GitHub said: ${answer.body.message}`), r.stderr);
-    assert.match(r.stderr, says);
-    assert.doesNotMatch(r.stderr, never);
+    for (const visibility of ["private", "public"]) {
+      const { r } = await collect({
+        env: { RAVN_REPO_VISIBILITY: visibility },
+        respond: ({ path }) => (path === "/user" ? answer : null),
+      });
+      assert.equal(r.code, 1);
+      assert.equal(r.stderr.includes(`GitHub said: ${answer.body.message}`), visibility === "private", r.stderr);
+      assert.match(r.stderr, says);
+      assert.doesNotMatch(r.stderr, never);
+    }
   });
 }
 
@@ -197,9 +202,32 @@ test("GitHub unreachable: the token is not blamed", async () => {
 
 test("a GitHub message that holds the token is not printed", async () => {
   const { r } = await collect({
+    env: { RAVN_REPO_VISIBILITY: "private" },
     respond: () => ({ status: 401, body: { message: "Bad token ghp_fake_readonly" } }),
   });
   assert.equal(r.code, 1);
   assert.match(r.stderr, /GitHub said: \(message withheld/);
   assert.ok(!r.out.includes("ghp_fake_readonly"));
 });
+
+for (const [visibility, why] of [
+  ["public", "this log is public"],
+  ["internal", "this log may be public"],
+  ["", "this log may be public"],
+  [undefined, "this log may be public"],
+]) {
+  test(`visibility ${JSON.stringify(visibility)}: GitHub's message is held back, with the way to see it`, async () => {
+    const { r } = await collect({
+      env: visibility === undefined ? {} : { RAVN_REPO_VISIBILITY: visibility },
+      respond: () => ({ status: 403, body: { message: "hidden-org forbids this token" } }),
+    });
+    assert.equal(r.code, 1);
+    assert.ok(!r.out.includes("hidden-org"), r.out);
+    assert.match(r.stderr, /GET \/user -> 403/);
+    assert.match(r.stderr, /token's permissions/);
+    const held = r.stderr.split("\n").filter((l) => l.includes(`held back because ${why}`));
+    assert.equal(held.length, 1, r.stderr);
+    assert.match(held[0], /run this locally: curl -sS -H "Authorization: Bearer \$RAVN_READONLY_TOKEN" 'http[^']+\/user'$/);
+    assert.ok(!r.out.includes("ghp_fake_readonly"));
+  });
+}
