@@ -149,13 +149,13 @@ test("it can write nothing in the repository, and sets nothing it shouldn't", ()
   const permissions = source.match(/ {4}permissions:\n((?: {6}.*\n)+)/)[1];
   assert.deepEqual(permissions.trim().split("\n").map((l) => l.trim().split(/\s{2,}/)[0]), ["contents: read", "id-token: write"]);
   const text = lines.join("\n");
-  assert.ok(!/RAVN_H1_API|RAVN_DEV_BASE_URL|GITHUB_ENV|continue-on-error|always\(\)|set -x/.test(text));
+  assert.ok(!/RAVN_H1_API|RAVN_DEV_BASE_URL|GITHUB_ENV|continue-on-error|set -x/.test(text));
   assert.match(text, /^\s+RAVN_REPO_VISIBILITY: \$\{\{ github\.event\.repository\.visibility \}\}$/m);
 });
 
 test("no input or secret is written into a script", () => {
   // Every `run:` line is deeper than its key, so anything interpolated there is code.
   const runs = source.split(/^ {8}run: /m).slice(1).map((s) => s.split(/^ {0,8}\S/m)[0]);
-  assert.equal(runs.length, 5);
+  assert.equal(runs.length, 8);
   for (const r of runs) assert.ok(!r.includes("${{"), r);
 });

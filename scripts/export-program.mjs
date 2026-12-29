@@ -8,7 +8,8 @@
  *
  * ❗The log gets counts only. It may be public, so we never print a reporter's handle
  * or a report id. In a private repository alone, a failure also names the program and
- * shows HackerOne's own message.
+ * shows HackerOne's own message. The report to Ravn always does, because only the job's
+ * owner reads it.
  *
  * ❗All or nothing. The file is written once, at the end. Any failure before that
  * leaves none.
@@ -22,10 +23,12 @@
  */
 
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { resolveBaseUrl } from "./lib/base-url.mjs";
+import { noteFailure } from "./lib/failure-note.mjs";
 import { ProgramReadError, programReader } from "./lib/h1-program.mjs";
 import {
+  DELIVERIES,
   EXPORT_REFUSALS,
   exportText,
   FILE,
@@ -41,7 +44,16 @@ import {
 } from "./lib/program-export.mjs";
 import { die, mintOidcToken, postConfig } from "./lib/ravn-config.mjs";
 
-const stop = (lines) => die([...lines, "", "Nothing was exported, and no file was kept."].join("\n"));
+/** `lines` are for the log. `report` is for Ravn, when it can say more than the log. */
+function stop(lines, { status, report } = {}) {
+  noteFailure({ status, log: lines.join("\n"), report });
+  die([...lines, "", "Nothing was exported, and no file was kept."].join("\n"));
+}
+
+/** Tell the workflow's later steps something. */
+const output = (name, value) => {
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+};
 
 async function fetchJob(jobId) {
   let baseUrl;
@@ -55,10 +67,14 @@ async function fetchJob(jobId) {
     guidance: EXPORT_REFUSALS,
     portal: "https://apps.ravnsecurity.io",
   });
+  // From here on, Ravn is waiting for this run, so a failure is reported to it.
+  output("fetched", "true");
   // ❗Said without quoting the answer, which names the program.
   if (!body) stop([`Ravn answered HTTP ${status} with a body that is not JSON.`]);
   const problems = jobProblems(body, jobId);
   if (problems.length) stop(problems);
+  // Decides whether the file is sent or left on the run. Written only once it's one we know.
+  output("delivery", body.job.delivery);
   return body;
 }
 
@@ -69,7 +85,7 @@ async function main() {
   const { job, config } = await fetchJob(jobId);
   const titles = config.titles === true;
   console.log(`Job ${job.id} (expires ${job.expiresAt})`);
-  console.log("Delivery: LOOK_FIRST. The signed file stays on this run for you to download.");
+  console.log(`Delivery: ${job.delivery}. ${DELIVERIES[job.delivery]}`);
   console.log(`Report titles: ${titles ? "included" : "not included"}`);
   console.log("This log shows counts only: no handles and no report ids.");
   console.log("");
@@ -127,7 +143,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  if (e instanceof ProgramReadError) stop([e.message, ...e.lines]);
+  if (e instanceof ProgramReadError) stop([e.message, ...e.lines], e);
   // ❗A stack, not the values in it: an unexpected error's message could quote a row.
   stop([`Unexpected ${e?.name ?? "error"} in the export. Please report it to Ravn.`, ...(e?.stack ?? "").split("\n").filter((l) => /^\s+at /.test(l))]);
 });

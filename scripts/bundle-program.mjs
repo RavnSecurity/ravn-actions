@@ -10,11 +10,13 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { noteFailure } from "./lib/failure-note.mjs";
 import { BUNDLE, bundleText, FILE, mib, tooBig } from "./lib/program-export.mjs";
 import { die } from "./lib/ravn-config.mjs";
 
 function stop(...lines) {
   rmSync(FILE, { force: true });
+  noteFailure({ log: lines.join("\n") });
   die([...lines, "", "No file was kept."].join("\n"));
 }
 

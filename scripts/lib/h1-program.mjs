@@ -18,6 +18,7 @@
  */
 
 import { printable } from "./api-error.mjs";
+import { retryAfterMs } from "./retry-after.mjs";
 
 /**
  * Overridable so the tests can use a loopback mock. ❗The workflow never sets it,
@@ -31,13 +32,23 @@ const TIMEOUT_MS = 30_000;
 /** Waits between tries. Every call is a GET, so asking again is safe. */
 const RETRY_DELAYS_MS = [1_000, 4_000, 15_000];
 const RETRY_AFTER_CAP_MS = 60_000;
+/** How much of HackerOne's message a report carries. Ravn keeps 2000 characters in all. */
+const REPORT_WORDS = 1_200;
 
-/** `summary` is one line. `lines` say what HackerOne said, how far it got, what to try. */
+/**
+ * `summary` is one line. `lines` say what HackerOne said, how far it got, what to try.
+ * `status` is HackerOne's HTTP status, when an answer was the problem.
+ *
+ * ❗Those are for the run log. `report` is the whole of it for Ravn, where only the job's
+ * owner reads it, so it can hold what a public log can't. Never the token, in either.
+ */
 export class ProgramReadError extends Error {
-  constructor(summary, lines = []) {
+  constructor(summary, lines = [], { status, report } = {}) {
     super(summary);
     this.name = "ProgramReadError";
     this.lines = lines.filter(Boolean);
+    this.status = status;
+    this.report = report ?? [summary, ...this.lines].join("\n");
   }
 }
 
@@ -89,13 +100,6 @@ const WHAT = {
   429: "HackerOne is rate-limiting this run",
 };
 
-/** `Retry-After` in ms, from seconds or a date, or null. */
-function retryAfterMs(header) {
-  if (!header) return null;
-  const ms = Number.isFinite(Number(header)) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
-  return Number.isNaN(ms) ? null : Math.min(Math.max(0, ms), RETRY_AFTER_CAP_MS);
-}
-
 const text = (v) => (typeof v === "string" && v !== "" ? v : null);
 const idOf = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 const isDate = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v));
@@ -125,7 +129,7 @@ function programDifference(program, onReport) {
  * @param {string} options.name The API token's name.
  * @param {string} options.token
  * @param {string} options.handle The program the job names.
- * @param {string} options.called How to refer to that program in a message.
+ * @param {string} options.called How to refer to that program in the log.
  * @param {boolean} [options.privateLog] Whether HackerOne's own message may be shown.
  * @param {(line: string) => void} [options.log] ❗Given counts only.
  */
@@ -144,25 +148,31 @@ export function programReader({
   const secrets = [token, basic];
 
   /**
-   * What HackerOne said, as a line for the log. ❗Its message is somebody else's text and
+   * What HackerOne said, as a line for the log and one for the report. ❗Its message is somebody else's text and
    * can name a person or a report we haven't read, so no check of ours can clear it for
-   * a public log. In a private one it's shown as it came, unless it holds the token.
+   * a public log. In a private one, and in the report, it's shown as it came, unless it
+   * holds the token.
    */
   const said = (body) => {
-    const words = printable(wordsIn(body), secrets);
-    if (words === null) return null;
-    return privateLog ? `HackerOne said: ${words}` : "HackerOne's own message was left out, because this log may be public.";
+    const words = wordsIn(body);
+    const shown = printable(words, secrets);
+    if (shown === null) return null;
+    return {
+      log: privateLog ? `HackerOne said: ${shown}` : "HackerOne's own message was left out, because this log may be public.",
+      report: `HackerOne said: ${printable(words, secrets, REPORT_WORDS)}`,
+    };
   };
 
   /** One GET, tried again on a 429, a server error or no answer. `at` says where we are. */
   async function get(url, at) {
-    const failed = (what, status, words, tries) =>
-      new ProgramReadError(`${what} while ${at.step}, page ${at.page}.`, [
-        words,
-        tries > 1 && `Tried ${tries} times.`,
-        at.soFar,
-        advice(status),
-      ]);
+    const failed = (what, status, words, tries, answered = status) => {
+      const summary = `${what} while ${at.step}, page ${at.page}.`;
+      const rest = [tries > 1 && `Tried ${tries} times.`, at.soFar, advice(status)].filter(Boolean);
+      return new ProgramReadError(summary, [words?.log, ...rest], {
+        status: answered,
+        report: [summary, words?.report, ...rest].filter(Boolean).join("\n"),
+      });
+    };
 
     for (let tries = 1; ; tries++) {
       const wait = RETRY_DELAYS_MS[tries - 1];
@@ -191,11 +201,11 @@ export function programReader({
         try {
           return JSON.parse(body);
         } catch {
-          throw failed(`HackerOne answered ${res.status} with something that isn't JSON`, 500, null, tries);
+          throw failed(`HackerOne answered ${res.status} with something that isn't JSON`, 500, null, tries, res.status);
         }
       }
       if ((res.status === 429 || res.status >= 500) && wait !== undefined) {
-        await sleep(retryAfterMs(res.headers.get("retry-after")) ?? wait);
+        await sleep(Math.min(retryAfterMs(res.headers.get("retry-after")) ?? wait, RETRY_AFTER_CAP_MS));
         continue;
       }
       const what = WHAT[res.status] ?? (res.status >= 500 ? "HackerOne had a server error" : "HackerOne refused the request");
@@ -298,10 +308,10 @@ export function programReader({
         return found === null;
       });
       if (!found) {
-        throw new ProgramReadError(`This token can't read ${called}.`, [
-          "HackerOne accepted the token, but that program isn't among the ones it can read.",
-          advice(403),
-        ]);
+        const lines = ["HackerOne accepted the token, but that program isn't among the ones it can read.", advice(403)];
+        throw new ProgramReadError(`This token can't read ${called}.`, lines, {
+          report: [`This token can't read the program "${handle}".`, ...lines].join("\n"),
+        });
       }
       return found;
     },
